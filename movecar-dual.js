@@ -173,9 +173,13 @@ async function handleRequest(request) {
     const profileKey = getProfileKeyFromUrl(url);
     const status = await MOVE_CAR_STATUS.get(getStorageKey(profileKey, 'notify_status'));
     const ownerLocation = await MOVE_CAR_STATUS.get(getStorageKey(profileKey, 'owner_location'));
+    const notifiedAt = await MOVE_CAR_STATUS.get(getStorageKey(profileKey, 'notified_at'));
+    const lastReminderAt = await MOVE_CAR_STATUS.get(getStorageKey(profileKey, 'last_reminder_at'));
     return json({
       status: status || 'waiting',
-      ownerLocation: ownerLocation ? JSON.parse(ownerLocation) : null
+      ownerLocation: ownerLocation ? JSON.parse(ownerLocation) : null,
+      notifiedAt: notifiedAt ? Number(notifiedAt) : null,
+      lastReminderAt: lastReminderAt ? Number(lastReminderAt) : null
     });
   }
 
@@ -240,6 +244,8 @@ async function handleNotify(request, url, profileKey) {
     const message = body.message || '车旁有人等待';
     const location = body.location || null;
     const delayed = body.delayed || false;
+    const isRetry = body.isRetry === true;
+    const now = Date.now();
 
     const confirmUrl = encodeURIComponent(`${url.origin}/owner-confirm?profile=${profile.key}`);
 
@@ -259,7 +265,11 @@ async function handleNotify(request, url, profileKey) {
       notifyBody += '\\n⚠️ 未提供位置信息';
     }
 
-    await MOVE_CAR_STATUS.delete(getStorageKey(profile.key, 'owner_location'));
+    if (!isRetry) {
+      await MOVE_CAR_STATUS.put(getStorageKey(profile.key, 'notified_at'), String(now), { expirationTtl: 600 });
+      await MOVE_CAR_STATUS.delete(getStorageKey(profile.key, 'owner_location'));
+    }
+    await MOVE_CAR_STATUS.put(getStorageKey(profile.key, 'last_reminder_at'), String(now), { expirationTtl: 600 });
     await MOVE_CAR_STATUS.put(getStorageKey(profile.key, 'notify_status'), 'waiting', { expirationTtl: 600 });
 
     if (delayed) {
@@ -759,6 +769,11 @@ function renderMainPage(origin, profile) {
 
       @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
       .loading-text { animation: pulse 1.5s ease-in-out infinite; }
+      .loading-text.is-alert {
+        animation: none;
+        color: var(--danger);
+        font-weight: 700;
+      }
 
       /* 弹窗样式 */
       .modal-overlay {
@@ -978,12 +993,12 @@ function renderMainPage(origin, profile) {
         </div>
       </div>
 
-      <div class="card action-card">
-        <p class="action-hint"><strong>还没回应？</strong>你可以再次提醒，或者直接拨打电话联系车主。</p>
+      <div id="actionCard" class="card action-card">
+        <p id="actionHint" class="action-hint"><strong>等待车主确认</strong>1 分钟内先观察是否已查看，避免连续提醒。</p>
         <button id="retryBtn" class="btn-retry" onclick="retryNotify()">
           <span>再次通知车主</span>
         </button>
-        <a href="tel:${phone}" class="btn-phone">
+        <a id="phoneBtn" href="tel:${phone}" class="btn-phone" style="display:none">
           <span>直接拨打电话</span>
         </a>
       </div>
@@ -992,7 +1007,16 @@ function renderMainPage(origin, profile) {
     <script>
       let userLocation = null;
       let checkTimer = null;
+      let uiTimer = null;
+      let notificationStartedAt = null;
+      let lastReminderAt = null;
       const activeProfile = '${profile.key}';
+      const FOLLOW_UP = {
+        noResponseMs: 60 * 1000,
+        retryEnableMs: 3 * 60 * 1000,
+        callEnableMs: 5 * 60 * 1000,
+        retryCooldownMs: 60 * 1000
+      };
 
       // 页面加载时显示提示弹窗
       window.onload = () => {
@@ -1062,6 +1086,9 @@ function renderMainPage(origin, profile) {
             showToast(delayed ? '未共享位置，通知将在 30 秒后发出' : '通知发送成功');
             document.getElementById('mainView').style.display = 'none';
             document.getElementById('successView').style.display = 'flex';
+            notificationStartedAt = Date.now();
+            lastReminderAt = notificationStartedAt;
+            startFollowUpTimeline();
             startPolling();
           } else {
             throw new Error('API Error');
@@ -1081,9 +1108,11 @@ function renderMainPage(origin, profile) {
           try {
             const res = await fetch('/api/check-status?profile=' + encodeURIComponent(activeProfile));
             const data = await res.json();
+            syncTimelineState(data);
             if (data.status === 'confirmed') {
               const fb = document.getElementById('ownerFeedback');
               fb.classList.remove('hidden');
+              document.getElementById('actionCard').style.display = 'none';
 
               if (data.ownerLocation && data.ownerLocation.amapUrl) {
                 document.getElementById('ownerMapLinks').style.display = 'flex';
@@ -1092,10 +1121,76 @@ function renderMainPage(origin, profile) {
               }
 
               clearInterval(checkTimer);
+              if (uiTimer) clearInterval(uiTimer);
               if(navigator.vibrate) navigator.vibrate([200, 100, 200]);
             }
           } catch(e) {}
         }, 3000);
+      }
+
+      function syncTimelineState(data) {
+        if (data.notifiedAt) {
+          notificationStartedAt = data.notifiedAt;
+        }
+        if (data.lastReminderAt) {
+          lastReminderAt = data.lastReminderAt;
+        }
+        updateFollowUpUI();
+      }
+
+      function startFollowUpTimeline() {
+        updateFollowUpUI();
+        if (uiTimer) clearInterval(uiTimer);
+        uiTimer = setInterval(updateFollowUpUI, 1000);
+      }
+
+      function formatRemaining(ms) {
+        const totalSeconds = Math.max(1, Math.ceil(ms / 1000));
+        const minutes = Math.floor(totalSeconds / 60);
+        const seconds = totalSeconds % 60;
+        return minutes + ':' + String(seconds).padStart(2, '0');
+      }
+
+      function updateFollowUpUI() {
+        if (!notificationStartedAt) return;
+
+        const waitingText = document.getElementById('waitingText');
+        const actionHint = document.getElementById('actionHint');
+        const retryBtn = document.getElementById('retryBtn');
+        const phoneBtn = document.getElementById('phoneBtn');
+        const now = Date.now();
+        const elapsed = now - notificationStartedAt;
+        const retryElapsed = lastReminderAt ? now - lastReminderAt : elapsed;
+        const retryReady = elapsed >= FOLLOW_UP.retryEnableMs && retryElapsed >= FOLLOW_UP.retryCooldownMs;
+        const retryCountdown = Math.max(
+          FOLLOW_UP.retryEnableMs - elapsed,
+          FOLLOW_UP.retryCooldownMs - retryElapsed,
+          0
+        );
+
+        waitingText.classList.remove('is-alert');
+        phoneBtn.style.display = 'none';
+
+        if (elapsed >= FOLLOW_UP.callEnableMs) {
+          waitingText.innerText = '5 分钟未确认，建议直接电话联系。';
+          waitingText.classList.add('is-alert');
+          actionHint.innerHTML = '<strong>建议直接电话联系</strong>已经等待较久，如仍无回应，电话通常更直接。';
+          phoneBtn.style.display = 'flex';
+        } else if (elapsed >= FOLLOW_UP.retryEnableMs) {
+          waitingText.innerText = '3 分钟未确认，可以再次提醒车主。';
+          actionHint.innerHTML = '<strong>可以再次提醒</strong>如果仍未回应，可以补发一次提醒。';
+        } else if (elapsed >= FOLLOW_UP.noResponseMs) {
+          waitingText.innerText = '1 分钟未确认，暂未回应。';
+          actionHint.innerHTML = '<strong>暂未回应</strong>先稍等一下，3 分钟后可再次提醒。';
+        } else {
+          waitingText.innerText = '正在等待车主确认，请保持页面开启。';
+          actionHint.innerHTML = '<strong>等待车主确认</strong>1 分钟内先观察是否已查看，避免连续提醒。';
+        }
+
+        retryBtn.disabled = !retryReady;
+        retryBtn.innerText = retryReady
+          ? '再次通知车主'
+          : '再次通知车主（' + formatRemaining(retryCountdown) + '）';
       }
 
       function showToast(text) {
@@ -1107,6 +1202,17 @@ function renderMainPage(origin, profile) {
 
       async function retryNotify() {
         const btn = document.getElementById('retryBtn');
+        if (!notificationStartedAt) return;
+
+        const now = Date.now();
+        const elapsed = now - notificationStartedAt;
+        const retryElapsed = lastReminderAt ? now - lastReminderAt : elapsed;
+        if (elapsed < FOLLOW_UP.retryEnableMs || retryElapsed < FOLLOW_UP.retryCooldownMs) {
+          updateFollowUpUI();
+          showToast('请稍后再试，当前还在提醒冷却中');
+          return;
+        }
+
         btn.disabled = true;
         btn.innerText = '发送中...';
 
@@ -1114,12 +1220,14 @@ function renderMainPage(origin, profile) {
           const res = await fetch('/api/notify?profile=' + encodeURIComponent(activeProfile), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: '再次通知：请尽快挪车', location: userLocation })
+            body: JSON.stringify({ message: '再次通知：请尽快挪车', location: userLocation, isRetry: true })
           });
 
           if (res.ok) {
             showToast('再次提醒已发送');
+            lastReminderAt = Date.now();
             document.getElementById('waitingText').innerText = '已再次提醒车主，正在等待对方回应。';
+            updateFollowUpUI();
           } else {
             throw new Error('API Error');
           }
@@ -1127,8 +1235,7 @@ function renderMainPage(origin, profile) {
           showToast('发送失败，请重试');
         }
 
-        btn.disabled = false;
-        btn.innerText = '再次通知车主';
+        updateFollowUpUI();
       }
     </script>
   </body>
