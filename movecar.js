@@ -175,7 +175,7 @@ function renderMainPage(origin) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="theme-color" content="#0093E9">
+    <meta name="theme-color" content="#121a2f">
     <title>通知车主挪车</title>
     <style>
       :root {
@@ -183,6 +183,17 @@ function renderMainPage(origin) {
         --sar: env(safe-area-inset-right, 0px);
         --sab: env(safe-area-inset-bottom, 0px);
         --sal: env(safe-area-inset-left, 0px);
+        --panel: rgba(255, 255, 255, 0.82);
+        --panel-strong: rgba(255, 255, 255, 0.94);
+        --text: #0f172a;
+        --muted: #64748b;
+        --line: rgba(148, 163, 184, 0.18);
+        --accent: #1d4ed8;
+        --accent-dark: #0f172a;
+        --success: #059669;
+        --warn: #b45309;
+        --danger: #dc2626;
+        --shadow: 0 24px 60px rgba(15, 23, 42, 0.14);
       }
       * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; margin: 0; padding: 0; }
       html {
@@ -191,8 +202,12 @@ function renderMainPage(origin) {
       }
       html, body { height: 100%; }
       body {
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
-        background: linear-gradient(160deg, #0093E9 0%, #80D0C7 100%);
+        font-family: "Avenir Next", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        color: var(--text);
+        background:
+          radial-gradient(circle at top left, rgba(59, 130, 246, 0.18), transparent 28%),
+          radial-gradient(circle at top right, rgba(16, 185, 129, 0.14), transparent 24%),
+          linear-gradient(180deg, #eef2f8 0%, #f8fafc 38%, #eef3f8 100%);
         min-height: 100vh;
         min-height: -webkit-fill-available;
         padding: clamp(16px, 4vw, 24px);
@@ -205,98 +220,176 @@ function renderMainPage(origin) {
         align-items: flex-start;
       }
       body::before {
-        content: ''; position: fixed; inset: 0;
-        background: url("data:image/svg+xml,%3Csvg width='52' height='26' viewBox='0 0 52 26' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.1'%3E%3Cpath d='M10 10c0-2.21-1.79-4-4-4-3.314 0-6-2.686-6-6h2c0 2.21 1.79 4 4 4 3.314 0 6 2.686 6 6 0 2.21 1.79 4 4 4 3.314 0 6 2.686 6 6 0 2.21 1.79 4 4 4v2c-3.314 0-6-2.686-6-6 0-2.21-1.79-4-4-4-3.314 0-6-2.686-6-6zm25.464-1.95l8.486 8.486-1.414 1.414-8.486-8.486 1.414-1.414z' /%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+        content: '';
+        position: fixed;
+        width: 220px;
+        height: 220px;
+        top: -56px;
+        right: -40px;
+        border-radius: 999px;
+        background: rgba(37, 99, 235, 0.12);
+        filter: blur(24px);
+        z-index: -1;
+      }
+      body::after {
+        content: '';
+        position: fixed;
+        width: 180px;
+        height: 180px;
+        left: -32px;
+        bottom: 12%;
+        border-radius: 999px;
+        background: rgba(16, 185, 129, 0.10);
+        filter: blur(24px);
         z-index: -1;
       }
 
       .container {
         width: 100%;
-        max-width: 500px;
+        max-width: 520px;
         display: flex;
         flex-direction: column;
-        gap: clamp(12px, 3vw, 20px);
+        gap: clamp(14px, 3vw, 18px);
       }
 
       .card {
-        background: rgba(255, 255, 255, 0.95);
-        border-radius: clamp(20px, 5vw, 28px);
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: clamp(24px, 5vw, 30px);
         padding: clamp(18px, 4vw, 28px);
-        box-shadow: 0 10px 40px rgba(0, 147, 233, 0.2);
-        transition: transform 0.2s ease;
+        box-shadow: var(--shadow);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
       }
       @media (hover: hover) {
-        .card:hover { transform: translateY(-2px); }
+        .card:hover { transform: translateY(-2px); box-shadow: 0 28px 70px rgba(15, 23, 42, 0.16); }
       }
       .card:active { transform: scale(0.98); }
 
       .header {
-        text-align: center;
-        padding: clamp(20px, 5vw, 32px) clamp(16px, 4vw, 28px);
-        background: white;
+        text-align: left;
+        padding: clamp(22px, 5vw, 34px);
+        background:
+          linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.78)),
+          linear-gradient(135deg, #dbeafe, #ecfeff);
+        position: relative;
+        overflow: hidden;
+      }
+      .header::after {
+        content: '';
+        position: absolute;
+        width: 180px;
+        height: 180px;
+        right: -44px;
+        bottom: -72px;
+        border-radius: 999px;
+        background: radial-gradient(circle, rgba(29, 78, 216, 0.12), transparent 70%);
+      }
+      .hero-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
       }
       .icon-wrap {
-        width: clamp(72px, 18vw, 100px);
-        height: clamp(72px, 18vw, 100px);
-        background: linear-gradient(135deg, #0093E9 0%, #80D0C7 100%);
-        border-radius: clamp(22px, 5vw, 32px);
+        width: clamp(62px, 16vw, 82px);
+        height: clamp(62px, 16vw, 82px);
+        background: linear-gradient(135deg, var(--accent-dark) 0%, var(--accent) 100%);
+        border-radius: clamp(20px, 5vw, 26px);
         display: flex; align-items: center; justify-content: center;
-        margin: 0 auto clamp(14px, 3vw, 24px);
-        box-shadow: 0 12px 32px rgba(0, 147, 233, 0.35);
+        margin: 0 0 clamp(18px, 3vw, 24px);
+        box-shadow: 0 16px 36px rgba(29, 78, 216, 0.28);
       }
-      .icon-wrap span { font-size: clamp(36px, 9vw, 52px); }
+      .icon-wrap span { font-size: clamp(30px, 8vw, 42px); }
       .header h1 {
-        font-size: clamp(22px, 5.5vw, 30px);
+        font-size: clamp(28px, 7vw, 40px);
         font-weight: 700;
-        color: #1a202c;
-        margin-bottom: 6px;
+        color: var(--text);
+        margin-bottom: 8px;
+        letter-spacing: -0.04em;
+        line-height: 1.06;
       }
       .header p {
-        font-size: clamp(13px, 3.5vw, 16px);
-        color: #718096;
+        font-size: clamp(14px, 3.5vw, 16px);
+        color: var(--muted);
         font-weight: 500;
+        line-height: 1.6;
+      }
+      .hero-note {
+        margin-top: 16px;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 14px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.76);
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .section-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 0 18px 10px;
+      }
+      .section-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--text);
+      }
+      .section-copy {
+        font-size: 13px;
+        color: var(--muted);
       }
 
-      .input-card { padding: 0; overflow: hidden; }
+      .input-card {
+        padding: 0;
+        overflow: hidden;
+        background: var(--panel-strong);
+      }
       .input-card textarea {
         width: 100%;
-        min-height: clamp(90px, 20vw, 120px);
+        min-height: clamp(112px, 24vw, 144px);
         border: none;
-        padding: clamp(16px, 4vw, 24px);
-        font-size: clamp(15px, 4vw, 18px);
+        padding: clamp(18px, 4vw, 24px) clamp(18px, 4vw, 24px) 12px;
+        font-size: clamp(15px, 4vw, 17px);
         font-family: inherit;
         resize: none;
         outline: none;
-        color: #2d3748;
+        color: var(--text);
         background: transparent;
-        line-height: 1.5;
+        line-height: 1.7;
       }
-      .input-card textarea::placeholder { color: #a0aec0; }
+      .input-card textarea::placeholder { color: #94a3b8; }
       .tags {
         display: flex;
-        gap: clamp(6px, 2vw, 10px);
-        padding: 0 clamp(12px, 3vw, 20px) clamp(14px, 3vw, 20px);
+        gap: clamp(8px, 2vw, 10px);
+        padding: 0 clamp(14px, 3vw, 18px) clamp(16px, 3vw, 18px);
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
         scrollbar-width: none;
       }
       .tags::-webkit-scrollbar { display: none; }
       .tag {
-        background: linear-gradient(135deg, #e0f7fa 0%, #b2ebf2 100%);
-        color: #00796b;
-        padding: clamp(8px, 2vw, 12px) clamp(12px, 3vw, 18px);
-        border-radius: 20px;
-        font-size: clamp(13px, 3.5vw, 15px);
+        background: #eff6ff;
+        color: #1e3a8a;
+        padding: clamp(9px, 2vw, 12px) clamp(12px, 3vw, 16px);
+        border-radius: 999px;
+        font-size: clamp(13px, 3.5vw, 14px);
         font-weight: 600;
         white-space: nowrap;
         cursor: pointer;
         transition: all 0.2s;
-        border: 1px solid #80cbc4;
-        min-height: 44px;
+        border: 1px solid rgba(59, 130, 246, 0.12);
+        min-height: 42px;
         display: flex;
         align-items: center;
       }
-      .tag:active { transform: scale(0.95); background: #80cbc4; }
+      .tag:active { transform: scale(0.98); }
 
       .loc-card {
         display: flex;
@@ -305,6 +398,7 @@ function renderMainPage(origin) {
         padding: clamp(14px, 3.5vw, 22px) clamp(16px, 4vw, 24px);
         cursor: pointer;
         min-height: 64px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(248, 250, 252, 0.96));
       }
       .loc-icon {
         width: clamp(44px, 11vw, 56px);
@@ -315,50 +409,39 @@ function renderMainPage(origin) {
         transition: all 0.3s;
         flex-shrink: 0;
       }
-      .loc-icon.loading { background: #fff3cd; }
-      .loc-icon.success { background: #d4edda; }
-      .loc-icon.error { background: #f8d7da; }
+      .loc-icon.loading { background: #fff7ed; color: var(--warn); }
+      .loc-icon.success { background: #ecfdf5; color: var(--success); }
+      .loc-icon.error { background: #fef2f2; color: var(--danger); }
       .loc-content { flex: 1; min-width: 0; }
       .loc-title {
         font-size: clamp(15px, 4vw, 18px);
         font-weight: 600;
-        color: #2d3748;
+        color: var(--text);
       }
       .loc-status {
         font-size: clamp(12px, 3.2vw, 14px);
-        color: #718096;
+        color: var(--muted);
         margin-top: 3px;
+        line-height: 1.5;
       }
-      .loc-status.success { color: #28a745; }
-      .loc-status.error { color: #dc3545; }
-      .loc-retry-btn {
-        color: #0093E9;
-        text-decoration: underline;
-        cursor: pointer;
-        margin-left: 8px;
-        font-weight: 600;
-      }
-      .loc-refresh {
-        font-size: clamp(20px, 5vw, 26px);
-        color: #a0aec0;
-        flex-shrink: 0;
-      }
+      .loc-status.success { color: var(--success); }
+      .loc-status.error { color: var(--danger); }
 
       .btn-main {
-        background: linear-gradient(135deg, #0093E9 0%, #80D0C7 100%);
+        background: linear-gradient(135deg, var(--accent-dark) 0%, var(--accent) 100%);
         color: white;
         border: none;
-        padding: clamp(16px, 4vw, 22px);
-        border-radius: clamp(16px, 4vw, 22px);
-        font-size: clamp(16px, 4.2vw, 20px);
+        padding: clamp(18px, 4vw, 22px);
+        border-radius: clamp(18px, 4vw, 24px);
+        font-size: clamp(16px, 4.2vw, 18px);
         font-weight: 700;
         cursor: pointer;
         display: flex; align-items: center; justify-content: center; gap: 10px;
-        box-shadow: 0 10px 30px rgba(0, 147, 233, 0.35);
+        box-shadow: 0 20px 34px rgba(29, 78, 216, 0.25);
         transition: all 0.2s;
-        min-height: 56px;
+        min-height: 60px;
       }
-      .btn-main:active { transform: scale(0.98); }
+      .btn-main:active { transform: translateY(1px) scale(0.99); }
       .btn-main:disabled {
         background: linear-gradient(135deg, #94a3b8 0%, #64748b 100%);
         box-shadow: none;
@@ -370,15 +453,15 @@ function renderMainPage(origin) {
         top: calc(20px + var(--sat));
         left: 50%;
         transform: translateX(-50%) translateY(-100px);
-        background: white;
+        background: rgba(15, 23, 42, 0.92);
         padding: clamp(12px, 3vw, 16px) clamp(20px, 5vw, 32px);
-        border-radius: 16px;
-        font-size: clamp(14px, 3.5vw, 16px);
+        border-radius: 999px;
+        font-size: clamp(13px, 3.5vw, 15px);
         font-weight: 600;
-        color: #2d3748;
-        box-shadow: 0 10px 40px rgba(0,0,0,0.15);
+        color: white;
+        box-shadow: 0 18px 34px rgba(15, 23, 42, 0.22);
         opacity: 0;
-        transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        transition: all 0.28s ease;
         z-index: 100;
         max-width: calc(100vw - 40px);
       }
@@ -386,40 +469,68 @@ function renderMainPage(origin) {
 
       #successView { display: none; }
       .success-card {
-        text-align: center;
-        background: linear-gradient(135deg, #d4edda 0%, #c3e6cb 100%);
-        border: 2px solid #28a745;
+        text-align: left;
+        background:
+          linear-gradient(135deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.82)),
+          linear-gradient(135deg, #dcfce7, #ecfdf5);
+        border: 1px solid rgba(5, 150, 105, 0.18);
       }
       .success-icon {
-        font-size: clamp(56px, 14vw, 80px);
+        width: 58px;
+        height: 58px;
+        border-radius: 20px;
+        display: grid;
+        place-items: center;
+        background: linear-gradient(135deg, #059669, #10b981);
+        color: white;
+        font-size: clamp(28px, 8vw, 32px);
         margin-bottom: clamp(12px, 3vw, 20px);
-        display: block;
+        box-shadow: 0 16px 30px rgba(5, 150, 105, 0.26);
       }
       .success-card h2 {
-        color: #155724;
+        color: var(--text);
         margin-bottom: 8px;
-        font-size: clamp(20px, 5vw, 28px);
+        font-size: clamp(24px, 6vw, 30px);
+        letter-spacing: -0.04em;
       }
       .success-card p {
-        color: #1e7e34;
+        color: var(--muted);
         font-size: clamp(14px, 3.5vw, 16px);
+        line-height: 1.6;
+      }
+      .success-meta {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 16px;
+      }
+      .success-pill {
+        padding: 10px 14px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.72);
+        border: 1px solid rgba(5, 150, 105, 0.14);
+        color: #065f46;
+        font-size: 13px;
+        font-weight: 700;
       }
 
       .owner-card {
-        background: white;
-        border: 2px solid #80D0C7;
-        text-align: center;
+        background: rgba(255, 255, 255, 0.94);
+        border: 1px solid var(--line);
+        text-align: left;
       }
       .owner-card.hidden { display: none; }
       .owner-card h3 {
-        color: #0093E9;
+        color: var(--text);
         margin-bottom: 8px;
-        font-size: clamp(18px, 4.5vw, 22px);
+        font-size: clamp(19px, 4.5vw, 24px);
+        letter-spacing: -0.03em;
       }
       .owner-card p {
-        color: #718096;
+        color: var(--muted);
         margin-bottom: 16px;
         font-size: clamp(14px, 3.5vw, 16px);
+        line-height: 1.6;
       }
       .owner-card .map-links {
         display: flex;
@@ -440,19 +551,28 @@ function renderMainPage(origin) {
         align-items: center;
         justify-content: center;
       }
-      .map-btn.amap { background: #1890ff; color: white; }
-      .map-btn.apple { background: #1d1d1f; color: white; }
+      .map-btn.amap { background: #1677ff; color: white; }
+      .map-btn.apple { background: #111827; color: white; }
 
       .action-card {
         display: flex;
         flex-direction: column;
         gap: clamp(10px, 2.5vw, 14px);
+        background: var(--panel-strong);
       }
       .action-hint {
-        text-align: center;
+        text-align: left;
         font-size: clamp(13px, 3.5vw, 15px);
-        color: #718096;
+        color: var(--muted);
         margin-bottom: 4px;
+        line-height: 1.6;
+      }
+      .action-hint strong {
+        display: block;
+        color: var(--text);
+        font-size: 16px;
+        margin-bottom: 6px;
+        letter-spacing: -0.02em;
       }
       .btn-retry, .btn-phone {
         color: white;
@@ -471,8 +591,9 @@ function renderMainPage(origin) {
         text-decoration: none;
       }
       .btn-retry {
-        background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-        box-shadow: 0 8px 24px rgba(245, 158, 11, 0.3);
+        background: #fff7ed;
+        color: #9a3412;
+        box-shadow: none;
       }
       .btn-retry:active { transform: scale(0.98); }
       .btn-retry:disabled {
@@ -481,8 +602,8 @@ function renderMainPage(origin) {
         cursor: not-allowed;
       }
       .btn-phone {
-        background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-        box-shadow: 0 8px 24px rgba(239, 68, 68, 0.3);
+        background: #111827;
+        box-shadow: 0 18px 30px rgba(15, 23, 42, 0.18);
       }
       .btn-phone:active { transform: scale(0.98); }
 
@@ -493,7 +614,7 @@ function renderMainPage(origin) {
       .modal-overlay {
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.5);
+        background: rgba(15, 23, 42, 0.46);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -501,40 +622,50 @@ function renderMainPage(origin) {
         padding: 20px;
         opacity: 0;
         visibility: hidden;
-        transition: all 0.3s;
+        transition: all 0.28s ease;
       }
       .modal-overlay.show {
         opacity: 1;
         visibility: visible;
       }
       .modal-box {
-        background: white;
-        border-radius: 20px;
+        background: rgba(255, 255, 255, 0.96);
+        border-radius: 28px;
         padding: clamp(24px, 6vw, 32px);
         max-width: 340px;
         width: 100%;
         text-align: center;
-        transform: scale(0.9);
-        transition: transform 0.3s;
+        box-shadow: var(--shadow);
+        transform: translateY(12px) scale(0.96);
+        transition: transform 0.28s ease;
       }
       .modal-overlay.show .modal-box {
-        transform: scale(1);
+        transform: translateY(0) scale(1);
       }
       .modal-icon {
-        font-size: 48px;
+        width: 64px;
+        height: 64px;
+        border-radius: 22px;
+        display: grid;
+        place-items: center;
+        margin: 0 auto 16px;
+        background: #eff6ff;
+        color: var(--accent);
+        font-size: 30px;
         margin-bottom: 16px;
       }
       .modal-title {
-        font-size: 18px;
+        font-size: 20px;
         font-weight: 700;
-        color: #1a202c;
+        color: var(--text);
         margin-bottom: 8px;
+        letter-spacing: -0.03em;
       }
       .modal-desc {
         font-size: 14px;
-        color: #718096;
+        color: var(--muted);
         margin-bottom: 24px;
-        line-height: 1.5;
+        line-height: 1.65;
       }
       .modal-buttons {
         display: flex;
@@ -552,7 +683,7 @@ function renderMainPage(origin) {
       }
       .modal-btn:active { transform: scale(0.96); }
       .modal-btn-primary {
-        background: linear-gradient(135deg, #0093E9 0%, #80D0C7 100%);
+        background: linear-gradient(135deg, var(--accent-dark) 0%, var(--accent) 100%);
         color: white;
       }
       .modal-btn-secondary {
@@ -565,25 +696,11 @@ function renderMainPage(origin) {
         body {
           align-items: center;
         }
-        .container {
-          max-width: 480px;
-        }
       }
 
-      /* 大屏幕 iPad Pro / 桌面 */
       @media (min-width: 1024px) {
-        .container {
-          max-width: 520px;
-        }
         .card {
           padding: 32px;
-        }
-      }
-
-      /* 折叠屏展开状态 */
-      @media (min-width: 600px) and (max-width: 900px) {
-        .container {
-          max-width: 460px;
         }
       }
 
@@ -594,7 +711,7 @@ function renderMainPage(origin) {
           padding-top: calc(12px + var(--sat));
         }
         .header {
-          padding: 16px;
+          padding: 18px;
         }
         .icon-wrap {
           width: 60px;
@@ -603,10 +720,12 @@ function renderMainPage(origin) {
         }
         .icon-wrap span { font-size: 32px; }
         .input-card textarea {
-          min-height: 70px;
+          min-height: 84px;
         }
         .success-icon {
-          font-size: 48px;
+          width: 48px;
+          height: 48px;
+          font-size: 24px;
           margin-bottom: 10px;
         }
       }
@@ -620,7 +739,11 @@ function renderMainPage(origin) {
           padding: 14px;
           border-radius: 18px;
         }
-        .tags {
+        .hero-top {
+          flex-direction: column;
+          align-items: flex-start;
+        }
+      .tags {
           gap: 6px;
         }
         .tag {
@@ -637,28 +760,37 @@ function renderMainPage(origin) {
     <div id="locationTipModal" class="modal-overlay">
       <div class="modal-box">
         <div class="modal-icon">📍</div>
-        <div class="modal-title">位置信息说明</div>
-        <div class="modal-desc">分享位置可让车主确认您在车旁<br>不分享将延迟30秒发送通知</div>
+        <div class="modal-title">共享位置会更高效</div>
+        <div class="modal-desc">如果允许定位，车主会更快确认你在现场等待；如果不分享，系统会延迟 30 秒后再发出通知。</div>
         <div class="modal-buttons">
-          <button class="modal-btn modal-btn-primary" onclick="hideModal('locationTipModal');requestLocation()">我知道了</button>
+          <button class="modal-btn modal-btn-primary" onclick="hideModal('locationTipModal');requestLocation()">继续</button>
         </div>
       </div>
     </div>
 
     <div class="container" id="mainView">
       <div class="card header">
-        <div class="icon-wrap"><span>🚗</span></div>
-        <h1>呼叫车主挪车</h1>
-        <p>Notify Car Owner</p>
+        <div class="hero-top">
+          <div>
+            <h1>呼叫车主挪车</h1>
+            <p>直接一点，清楚一点，尽快解决。</p>
+          </div>
+          <div class="icon-wrap"><span>🚗</span></div>
+        </div>
+        <div class="hero-note">共享位置后，对方会更快确认你在现场</div>
       </div>
 
       <div class="card input-card">
-        <textarea id="msgInput" placeholder="输入留言给车主...（可选）"></textarea>
+        <div class="section-bar">
+          <div class="section-title">给车主留一句话</div>
+          <div class="section-copy">可选，但建议写清楚</div>
+        </div>
+        <textarea id="msgInput" placeholder="例如：您好，您的车暂时挡住通道了，麻烦挪一下，谢谢。"></textarea>
         <div class="tags">
-          <div class="tag" onclick="addTag('您的车挡住我了')">🚧 挡路</div>
-          <div class="tag" onclick="addTag('临时停靠一下')">⏱️ 临停</div>
-          <div class="tag" onclick="addTag('电话打不通')">📞 没接</div>
-          <div class="tag" onclick="addTag('麻烦尽快')">🙏 加急</div>
+          <div class="tag" onclick="addTag('您好，您的车挡住我了，麻烦挪一下。')">挡住通道</div>
+          <div class="tag" onclick="addTag('我就在车旁，麻烦尽快处理，谢谢。')">我在现场</div>
+          <div class="tag" onclick="addTag('电话暂时联系不上，看到后请尽快挪车。')">联系不上</div>
+          <div class="tag" onclick="addTag('只是临时停一下的话，也麻烦帮忙挪开。')">临停提醒</div>
         </div>
       </div>
 
@@ -666,42 +798,43 @@ function renderMainPage(origin) {
         <div id="locIcon" class="loc-icon loading">📍</div>
         <div class="loc-content">
           <div class="loc-title">我的位置</div>
-          <div id="locStatus" class="loc-status">等待获取...</div>
+          <div id="locStatus" class="loc-status">等待获取定位，用于帮助车主快速确认你的位置。</div>
         </div>
       </div>
 
       <button id="notifyBtn" class="card btn-main" onclick="sendNotify()">
-        <span>🔔</span>
-        <span>一键通知车主</span>
+        <span>发送通知</span>
+        <span>→</span>
       </button>
     </div>
 
     <div class="container" id="successView">
       <div class="card success-card">
-        <span class="success-icon">✅</span>
-        <h2>通知已发送！</h2>
-        <p id="waitingText" class="loading-text">正在等待车主回应...</p>
+        <span class="success-icon">✓</span>
+        <h2>通知已发出</h2>
+        <p id="waitingText" class="loading-text">正在等待车主确认，请保持页面开启。</p>
+        <div class="success-meta">
+          <span class="success-pill">提醒已发出</span>
+          <span class="success-pill">状态会自动更新</span>
+        </div>
       </div>
 
       <div id="ownerFeedback" class="card owner-card hidden">
-        <span style="font-size:56px; display:block; margin-bottom:16px">🎉</span>
-        <h3>车主已收到通知</h3>
-        <p>正在赶来，点击查看车主位置</p>
+        <h3>车主已确认，正在赶来</h3>
+        <p>如果车主共享了位置，你可以直接打开地图查看对方的大致方向。</p>
         <div id="ownerMapLinks" class="map-links" style="display:none">
-          <a id="ownerAmapLink" href="#" class="map-btn amap">🗺️ 高德地图</a>
-          <a id="ownerAppleLink" href="#" class="map-btn apple">🍎 Apple Maps</a>
+          <a id="ownerAmapLink" href="#" class="map-btn amap">高德地图</a>
+          <a id="ownerAppleLink" href="#" class="map-btn apple">Apple Maps</a>
         </div>
       </div>
 
       <div class="card action-card">
-        <p class="action-hint">车主没反应？试试其他方式</p>
+        <p class="action-hint"><strong>还没回应？</strong>你可以再次提醒，或者直接拨打电话联系车主。</p>
         <button id="retryBtn" class="btn-retry" onclick="retryNotify()">
-          <span>🔔</span>
-          <span>再次通知</span>
+          <span>再次通知车主</span>
         </button>
         <a href="tel:${phone}" class="btn-phone">
-          <span>📞</span>
-          <span>直接打电话</span>
+          <span>直接拨打电话</span>
         </a>
       </div>
     </div>
@@ -730,7 +863,7 @@ function renderMainPage(origin) {
 
         icon.className = 'loc-icon loading';
         txt.className = 'loc-status';
-        txt.innerText = '正在获取定位...';
+        txt.innerText = '正在获取定位，请稍候...';
 
         if ('geolocation' in navigator) {
           navigator.geolocation.getCurrentPosition(
@@ -738,19 +871,19 @@ function renderMainPage(origin) {
               userLocation = { lat: pos.coords.latitude, lng: pos.coords.longitude };
               icon.className = 'loc-icon success';
               txt.className = 'loc-status success';
-              txt.innerText = '已获取位置 ✓';
+              txt.innerText = '已获取位置，发送通知时会一并附带。';
             },
-            (err) => {
+            () => {
               icon.className = 'loc-icon error';
               txt.className = 'loc-status error';
-              txt.innerText = '位置获取失败，刷新页面可重试';
+              txt.innerText = '未获取到位置，仍可发送通知，但会延迟 30 秒。';
             },
             { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
           );
         } else {
           icon.className = 'loc-icon error';
           txt.className = 'loc-status error';
-          txt.innerText = '浏览器不支持定位';
+          txt.innerText = '当前浏览器不支持定位，可直接发送通知。';
         }
       }
 
@@ -762,10 +895,10 @@ function renderMainPage(origin) {
       async function sendNotify() {
         const btn = document.getElementById('notifyBtn');
         const msg = document.getElementById('msgInput').value;
-        const delayed = !userLocation; // 无位置则延迟
+        const delayed = !userLocation;
 
         btn.disabled = true;
-        btn.innerHTML = '<span>🚀</span><span>发送中...</span>';
+        btn.innerHTML = '<span>发送中</span><span>···</span>';
 
         try {
           const res = await fetch('/api/notify', {
@@ -775,11 +908,7 @@ function renderMainPage(origin) {
           });
 
           if (res.ok) {
-            if (delayed) {
-              showToast('⏳ 通知将延迟30秒发送');
-            } else {
-              showToast('✅ 发送成功！');
-            }
+            showToast(delayed ? '未共享位置，通知将在 30 秒后发出' : '通知发送成功');
             document.getElementById('mainView').style.display = 'none';
             document.getElementById('successView').style.display = 'flex';
             startPolling();
@@ -787,9 +916,9 @@ function renderMainPage(origin) {
             throw new Error('API Error');
           }
         } catch (e) {
-          showToast('❌ 发送失败，请重试');
+          showToast('发送失败，请稍后重试');
           btn.disabled = false;
-          btn.innerHTML = '<span>🔔</span><span>一键通知车主</span>';
+          btn.innerHTML = '<span>发送通知</span><span>→</span>';
         }
       }
 
@@ -822,13 +951,13 @@ function renderMainPage(origin) {
         const t = document.getElementById('toast');
         t.innerText = text;
         t.classList.add('show');
-        setTimeout(() => t.classList.remove('show'), 3000);
+        setTimeout(() => t.classList.remove('show'), 2600);
       }
 
       async function retryNotify() {
         const btn = document.getElementById('retryBtn');
         btn.disabled = true;
-        btn.innerHTML = '<span>🚀</span><span>发送中...</span>';
+        btn.innerText = '发送中...';
 
         try {
           const res = await fetch('/api/notify', {
@@ -838,17 +967,17 @@ function renderMainPage(origin) {
           });
 
           if (res.ok) {
-            showToast('✅ 再次通知已发送！');
-            document.getElementById('waitingText').innerText = '已再次通知，等待车主回应...';
+            showToast('再次提醒已发送');
+            document.getElementById('waitingText').innerText = '已再次提醒车主，正在等待对方回应。';
           } else {
             throw new Error('API Error');
           }
         } catch (e) {
-          showToast('❌ 发送失败，请重试');
+          showToast('发送失败，请重试');
         }
 
         btn.disabled = false;
-        btn.innerHTML = '<span>🔔</span><span>再次通知</span>';
+        btn.innerText = '再次通知车主';
       }
     </script>
   </body>
@@ -866,7 +995,7 @@ function renderOwnerPage() {
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="theme-color" content="#667eea">
+    <meta name="theme-color" content="#121a2f">
     <title>确认挪车</title>
     <style>
       :root {
@@ -874,6 +1003,10 @@ function renderOwnerPage() {
         --sar: env(safe-area-inset-right, 0px);
         --sab: env(safe-area-inset-bottom, 0px);
         --sal: env(safe-area-inset-left, 0px);
+        --text: #0f172a;
+        --muted: #64748b;
+        --line: rgba(148, 163, 184, 0.18);
+        --shadow: 0 24px 60px rgba(15, 23, 42, 0.14);
       }
       * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
       html {
@@ -881,8 +1014,12 @@ function renderOwnerPage() {
         -webkit-text-size-adjust: 100%;
       }
       body {
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
-        background: linear-gradient(160deg, #667eea 0%, #764ba2 100%);
+        font-family: "Avenir Next", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        color: var(--text);
+        background:
+          radial-gradient(circle at top left, rgba(29, 78, 216, 0.18), transparent 28%),
+          radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.14), transparent 28%),
+          linear-gradient(180deg, #eef2f8 0%, #f8fafc 44%, #eef3f8 100%);
         min-height: 100vh;
         min-height: -webkit-fill-available;
         padding: clamp(16px, 4vw, 24px);
@@ -896,32 +1033,71 @@ function renderOwnerPage() {
         justify-content: center;
       }
       .card {
-        background: rgba(255,255,255,0.95);
+        background: rgba(255,255,255,0.86);
+        border: 1px solid var(--line);
         padding: clamp(24px, 6vw, 36px);
-        border-radius: clamp(24px, 6vw, 32px);
+        border-radius: clamp(26px, 6vw, 32px);
         text-align: center;
         width: 100%;
-        max-width: 420px;
-        box-shadow: 0 20px 60px rgba(102, 126, 234, 0.3);
+        max-width: 440px;
+        box-shadow: var(--shadow);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        overflow: hidden;
       }
       .emoji {
-        font-size: clamp(52px, 13vw, 72px);
+        width: 64px;
+        height: 64px;
+        display: grid;
+        place-items: center;
+        margin: 0 auto clamp(16px, 4vw, 24px);
+        border-radius: 22px;
+        background: linear-gradient(135deg, #0f172a, #1d4ed8);
+        color: white;
+        font-size: clamp(28px, 8vw, 34px);
         margin-bottom: clamp(16px, 4vw, 24px);
-        display: block;
+        box-shadow: 0 18px 34px rgba(29, 78, 216, 0.22);
       }
       h1 {
-        font-size: clamp(22px, 5.5vw, 28px);
-        color: #2d3748;
+        font-size: clamp(28px, 7vw, 34px);
+        color: var(--text);
         margin-bottom: 8px;
+        line-height: 1.08;
+        letter-spacing: -0.04em;
       }
       .subtitle {
-        color: #718096;
+        color: var(--muted);
         font-size: clamp(14px, 3.5vw, 16px);
         margin-bottom: clamp(20px, 5vw, 28px);
+        line-height: 1.65;
+      }
+      .info-strip {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-bottom: 20px;
+      }
+      .info-item {
+        padding: 12px 14px;
+        border-radius: 18px;
+        background: rgba(248, 250, 252, 0.92);
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        text-align: left;
+      }
+      .info-item strong {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 14px;
+      }
+      .info-item span {
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.5;
       }
 
       .map-section {
-        background: linear-gradient(135deg, #eef2ff 0%, #e0e7ff 100%);
+        background: #f8fafc;
+        border: 1px solid rgba(148, 163, 184, 0.16);
         border-radius: clamp(14px, 3.5vw, 18px);
         padding: clamp(14px, 3.5vw, 20px);
         margin-bottom: clamp(16px, 4vw, 24px);
@@ -930,9 +1106,10 @@ function renderOwnerPage() {
       .map-section.show { display: block; }
       .map-section p {
         font-size: clamp(12px, 3.2vw, 14px);
-        color: #6366f1;
+        color: var(--muted);
         margin-bottom: 12px;
         font-weight: 600;
+        line-height: 1.6;
       }
       .map-links {
         display: flex;
@@ -955,8 +1132,8 @@ function renderOwnerPage() {
         justify-content: center;
       }
       .map-btn:active { transform: scale(0.96); }
-      .map-btn.amap { background: #1890ff; color: white; }
-      .map-btn.apple { background: #1d1d1f; color: white; }
+      .map-btn.amap { background: #1677ff; color: white; }
+      .map-btn.apple { background: #111827; color: white; }
 
       .loc-status {
         background: #fef3c7;
@@ -972,16 +1149,16 @@ function renderOwnerPage() {
       .loc-status.error { background: #fee2e2; color: #991b1b; }
 
       .btn {
-        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 100%);
         color: white;
         border: none;
         width: 100%;
         padding: clamp(16px, 4vw, 20px);
-        border-radius: clamp(14px, 3.5vw, 18px);
-        font-size: clamp(16px, 4.2vw, 19px);
+        border-radius: clamp(18px, 3.5vw, 20px);
+        font-size: clamp(16px, 4.2vw, 18px);
         font-weight: 700;
         cursor: pointer;
-        box-shadow: 0 8px 24px rgba(16, 185, 129, 0.35);
+        box-shadow: 0 18px 30px rgba(29, 78, 216, 0.24);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -997,7 +1174,7 @@ function renderOwnerPage() {
       }
 
       .done-msg {
-        background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%);
+        background: #ecfdf5;
         border-radius: clamp(14px, 3.5vw, 18px);
         padding: clamp(16px, 4vw, 24px);
         margin-top: clamp(16px, 4vw, 24px);
@@ -1013,7 +1190,6 @@ function renderOwnerPage() {
       /* iPad / 平板适配 */
       @media (min-width: 768px) {
         .card {
-          max-width: 440px;
           padding: 40px;
         }
       }
@@ -1028,7 +1204,9 @@ function renderOwnerPage() {
           padding: 20px 28px;
         }
         .emoji {
-          font-size: 44px;
+          width: 52px;
+          height: 52px;
+          font-size: 24px;
           margin-bottom: 12px;
         }
         .subtitle {
@@ -1046,30 +1224,40 @@ function renderOwnerPage() {
           min-width: 100px;
           padding: 10px;
         }
+        .info-strip {
+          grid-template-columns: 1fr;
+        }
       }
     </style>
   </head>
   <body>
     <div class="card">
-      <span class="emoji">👋</span>
+      <span class="emoji">🚘</span>
       <h1>收到挪车请求</h1>
-      <p class="subtitle">对方正在等待，请尽快确认</p>
-
-      <div id="mapArea" class="map-section">
-        <p>📍 对方位置</p>
-        <div class="map-links">
-          <a id="amapLink" href="#" class="map-btn amap">🗺️ 高德地图</a>
-          <a id="appleLink" href="#" class="map-btn apple">🍎 Apple Maps</a>
+      <p class="subtitle">对方正在等你的反馈。确认后，系统会立刻通知对方你已看到消息。</p>
+      <div class="info-strip">
+        <div class="info-item">
+          <strong>尽快确认</strong>
+          <span>对方很可能就在附近等处理结果。</span>
+        </div>
+        <div class="info-item">
+          <strong>可选共享位置</strong>
+          <span>授权后，对方会知道你正在赶来。</span>
         </div>
       </div>
 
-      <button id="confirmBtn" class="btn" onclick="confirmMove()">
-        <span>🚀</span>
-        <span>我已知晓，正在前往</span>
-      </button>
+      <div id="mapArea" class="map-section">
+        <p>如果请求方共享了位置，你可以直接打开地图查看对方大致所在位置。</p>
+        <div class="map-links">
+          <a id="amapLink" href="#" class="map-btn amap">高德地图</a>
+          <a id="appleLink" href="#" class="map-btn apple">Apple Maps</a>
+        </div>
+      </div>
+
+      <button id="confirmBtn" class="btn" onclick="confirmMove()">我已知晓，正在前往</button>
 
       <div id="doneMsg" class="done-msg">
-        <p>✅ 已通知对方您正在赶来！</p>
+        <p>已通知对方你正在赶来。</p>
       </div>
     </div>
 
@@ -1090,37 +1278,32 @@ function renderOwnerPage() {
         } catch(e) {}
       }
 
-      // 点击确认按钮时，触发浏览器授权
       async function confirmMove() {
         const btn = document.getElementById('confirmBtn');
         btn.disabled = true;
-        btn.innerHTML = '<span>📍</span><span>获取位置中...</span>';
+        btn.innerText = '正在获取位置...';
 
         if ('geolocation' in navigator) {
           navigator.geolocation.getCurrentPosition(
             async (pos) => {
-              // 允许 → 发送确认 + 位置
               ownerLocation = { lat: pos.coords.latitude, lng: pos.coords.longitude };
               await doConfirm();
             },
-            async (err) => {
-              // 拒绝或失败 → 直接发送确认，不带位置
+            async () => {
               ownerLocation = null;
               await doConfirm();
             },
             { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
           );
         } else {
-          // 浏览器不支持定位 → 直接发送确认
           ownerLocation = null;
           await doConfirm();
         }
       }
 
-      // 发送确认
       async function doConfirm() {
         const btn = document.getElementById('confirmBtn');
-        btn.innerHTML = '<span>⏳</span><span>确认中...</span>';
+        btn.innerText = '确认中...';
 
         try {
           await fetch('/api/owner-confirm', {
@@ -1129,12 +1312,12 @@ function renderOwnerPage() {
             body: JSON.stringify({ location: ownerLocation })
           });
 
-          btn.innerHTML = '<span>✅</span><span>已确认</span>';
+          btn.innerText = '已确认';
           btn.style.background = 'linear-gradient(135deg, #9ca3af 0%, #6b7280 100%)';
           document.getElementById('doneMsg').classList.add('show');
         } catch(e) {
           btn.disabled = false;
-          btn.innerHTML = '<span>🚀</span><span>我已知晓，正在前往</span>';
+          btn.innerText = '我已知晓，正在前往';
         }
       }
     </script>
