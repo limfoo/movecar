@@ -1,1589 +1,371 @@
+const LANDING_ETAGS = {"him":"W/\"cc851f1d5647553a18c0cb4c3711e6c1c48270456747b9c7240f4aa43f074fe3\"","her":"W/\"3a56231346d7f42467c6b4ad3ba725bd5ce03440fdfd472b59f96dee1aed6428\""}
+
 addEventListener('fetch', event => {
-  event.respondWith(handleRequest(event.request))
+  const result = handleRequest(event.request).catch(() => errorResponse('Request failed', 500))
+  event.respondWith(result)
+  if (event.request.method === 'POST') event.waitUntil(result)
 })
 
-const CONFIG = { KV_TTL: 3600 }
-const DEFAULT_PROFILE = 'him'
 const ACTIVE_PROFILE_KEY = 'active_profile'
+const REQUEST_LIFETIME = 600000
+const FIRST_REMINDER_DELAY = 180000
+const REMINDER_COOLDOWN = 60000
+const PHONE_DELAY = 300000
+const NO_LOCATION_DELAY = 30000
+const BARK_DEADLINE = 8000
+const KV_CACHE_SECONDS = 30
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' }
+const pendingWrites = new Map()
 
-function getProfiles() {
-  return {
-    him: {
-      key: 'him',
-      phone: typeof PHONE_NUMBER_HIM !== 'undefined'
-        ? PHONE_NUMBER_HIM
-        : (typeof PHONE_NUMBER !== 'undefined' ? PHONE_NUMBER : ''),
-      barkUrl: typeof BARK_URL_HIM !== 'undefined'
-        ? BARK_URL_HIM
-        : (typeof BARK_URL !== 'undefined' ? BARK_URL : ''),
-      themeColor: '#121a2f',
-      colors: {
-        accent: '#1d4ed8',
-        accentDark: '#0f172a',
-        success: '#059669',
-        warn: '#b45309',
-        danger: '#dc2626',
-        bodyGlowStart: 'rgba(59, 130, 246, 0.18)',
-        bodyGlowEnd: 'rgba(16, 185, 129, 0.14)',
-        bodyBgStart: '#eef2f8',
-        bodyBgMid: '#f8fafc',
-        bodyBgEnd: '#eef3f8',
-        bodyBlobTop: 'rgba(37, 99, 235, 0.12)',
-        bodyBlobBottom: 'rgba(16, 185, 129, 0.10)',
-        headerBgStart: '#dbeafe',
-        headerBgEnd: '#ecfeff',
-        headerGlow: 'rgba(29, 78, 216, 0.12)',
-        tagBg: '#eff6ff',
-        tagText: '#1e3a8a',
-        tagBorder: 'rgba(59, 130, 246, 0.12)',
-        mapPrimary: '#1677ff',
-        mapSecondary: '#111827',
-        retryBg: '#fff7ed',
-        retryText: '#9a3412',
-        phoneBg: '#111827',
-        phoneShadow: 'rgba(15, 23, 42, 0.18)',
-        modalIconBg: '#eff6ff',
-        infoItemBg: 'rgba(248, 250, 252, 0.92)',
-        ownerMapBg: '#f8fafc'
-      },
-      copy: {
-        mainLead: '直接一点，清楚一点，尽快解决。',
-        heroNote: '共享位置后，对方会更快确认你在现场',
-        successPillPrimary: '提醒已发出',
-        successPillSecondary: '状态会自动更新',
-        ownerSubtitle: '对方正在等你的反馈。确认后，系统会立刻通知对方你已看到消息。',
-        ownerInfoPrimaryTitle: '尽快确认',
-        ownerInfoPrimaryBody: '对方很可能就在附近等处理结果。',
-        ownerInfoSecondaryTitle: '可选共享位置',
-        ownerInfoSecondaryBody: '授权后，对方会知道你正在赶来。'
-      }
-    },
-    her: {
-      key: 'her',
-      phone: typeof PHONE_NUMBER_HER !== 'undefined' ? PHONE_NUMBER_HER : '',
-      barkUrl: typeof BARK_URL_HER !== 'undefined' ? BARK_URL_HER : '',
-      themeColor: '#b83280',
-      colors: {
-        accent: '#db2777',
-        accentDark: '#831843',
-        success: '#db2777',
-        warn: '#c2410c',
-        danger: '#be185d',
-        bodyGlowStart: 'rgba(244, 114, 182, 0.24)',
-        bodyGlowEnd: 'rgba(251, 207, 232, 0.28)',
-        bodyBgStart: '#fff1f7',
-        bodyBgMid: '#fff8fb',
-        bodyBgEnd: '#fdf2f8',
-        bodyBlobTop: 'rgba(236, 72, 153, 0.16)',
-        bodyBlobBottom: 'rgba(244, 114, 182, 0.14)',
-        headerBgStart: '#ffe4ef',
-        headerBgEnd: '#fff1f7',
-        headerGlow: 'rgba(236, 72, 153, 0.14)',
-        tagBg: '#fdf2f8',
-        tagText: '#9d174d',
-        tagBorder: 'rgba(244, 114, 182, 0.18)',
-        mapPrimary: '#ec4899',
-        mapSecondary: '#831843',
-        retryBg: '#fff1f7',
-        retryText: '#9d174d',
-        phoneBg: '#831843',
-        phoneShadow: 'rgba(131, 24, 67, 0.22)',
-        modalIconBg: '#fdf2f8',
-        infoItemBg: 'rgba(255, 244, 248, 0.96)',
-        ownerMapBg: '#fff7fb'
-      },
-      copy: {
-        mainLead: '轻轻提醒一下，把事情温柔解决。',
-        heroNote: '共享位置后，对方会更快找到你',
-        successPillPrimary: '提醒已经送达',
-        successPillSecondary: '页面会自动更新',
-        ownerSubtitle: '对方正在等你的反馈。确认后，系统会马上告诉对方你已经看到消息。',
-        ownerInfoPrimaryTitle: '尽快回应一下',
-        ownerInfoPrimaryBody: '对方多半就在附近，正在等你的答复。',
-        ownerInfoSecondaryTitle: '位置可以共享',
-        ownerInfoSecondaryBody: '如果你愿意授权，对方会知道你正在过来。'
-      }
-    }
-  }
-}
-
-function getProfileConfig(profileKey) {
-  const profiles = getProfiles()
-  return profiles[profileKey] || profiles[DEFAULT_PROFILE]
-}
-
-async function getActiveProfileKey() {
-  const active = await MOVE_CAR_STATUS.get(ACTIVE_PROFILE_KEY)
-  return getProfileConfig(active).key
-}
-
-function getProfileKeyFromUrl(url) {
-  return getProfileConfig(url.searchParams.get('profile')).key
-}
-
-function getStorageKey(profileKey, key) {
-  return `${profileKey}:${key}`
-}
-
-function json(data, status = 200) {
+function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json' }
+    headers: { ...PRIVATE_HEADERS, 'Content-Type': 'application/json; charset=utf-8', ...headers }
   })
 }
 
-async function handleAdminSwitch(url) {
-  const requestedProfile = getProfileConfig(url.searchParams.get('profile')).key
-  const providedKey = url.searchParams.get('key') || ''
-  const expectedKey = typeof ADMIN_SWITCH_KEY !== 'undefined' ? ADMIN_SWITCH_KEY : ''
+function errorResponse(error, status) {
+  return json({ error }, status)
+}
 
-  if (!expectedKey) {
-    return json({ success: false, error: 'ADMIN_SWITCH_KEY 未配置' }, 500)
+function html(profile, view, fields, status = 200) {
+  const content = page(profile, view).replace(/@(map|noticeTitle|notice)\b/g, (_, key) => fields[key])
+  return new Response(content, {
+    status,
+    headers: { ...PRIVATE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' }
+  })
+}
+
+function isDualProfile(profile) {
+  return profile === 'him' || profile === 'her'
+}
+
+function matchesEtag(header, etag) {
+  if (header === null) return false
+  if (header === '*') return true
+  for (const [, tag] of header.matchAll(/(?:^|,)\s*(?:W\/)?"([^"]*)"\s*(?=,|$)/g)) {
+    if (tag === etag.slice(3, -1)) return true
   }
+  return false
+}
 
-  if (providedKey !== expectedKey) {
-    return json({ success: false, error: '无效密钥' }, 403)
-  }
+async function setting(name, profile) {
+  const key = isDualProfile(profile) ? name + '_' + profile.toUpperCase() : name
+  const value = globalThis[key] ?? await MOVE_CAR_STATUS.get(key, { cacheTtl: KV_CACHE_SECONDS })
+  return value == null && profile === 'him' ? setting(name) : value
+}
 
-  await MOVE_CAR_STATUS.put(ACTIVE_PROFILE_KEY, requestedProfile)
-  return json({ success: true, activeProfile: requestedProfile })
+async function switchProfile(url) {
+  const expectedKey = await setting('ADMIN_SWITCH_KEY')
+  if (!expectedKey) return json({ success: false, error: 'ADMIN_SWITCH_KEY 未配置' }, 500)
+  if (url.searchParams.get('key') !== expectedKey) return json({ success: false, error: '无效密钥' }, 403)
+  const activeProfile = url.searchParams.get('profile')
+  if (!isDualProfile(activeProfile)) return json({ success: false, error: 'Invalid profile' }, 400)
+  await MOVE_CAR_STATUS.put(ACTIVE_PROFILE_KEY, activeProfile)
+  return json({ success: true, activeProfile })
 }
 
 async function handleRequest(request) {
   const url = new URL(request.url)
   const path = url.pathname
+  const method = request.method
+  if (path === '/favicon.ico') return new Response(null, { status: 204, headers: PRIVATE_HEADERS })
+  if (path === '/' && method === 'GET') {
+    const activeProfile = await MOVE_CAR_STATUS.get(ACTIVE_PROFILE_KEY, { cacheTtl: KV_CACHE_SECONDS })
+    const profile = isDualProfile(activeProfile) ? activeProfile : 'him'
+    const etag = LANDING_ETAGS[profile]
+    const headers = { ...PRIVATE_HEADERS, 'Cache-Control': 'private, no-cache', 'ETag': etag }
+    if (matchesEtag(request.headers.get('If-None-Match'), etag)) {
+      return new Response(null, { status: 304, headers })
+    }
+    return new Response(page(profile, 'requester'), {
+      headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' }
+    })
+  }
+  if (path === '/admin/switch' && method === 'GET') return switchProfile(url)
 
-  if (path === '/admin/switch') {
-    return handleAdminSwitch(url)
+  const idParam = url.searchParams.get('id')
+  const token = url.searchParams.get('token')
+  const isStatus = path === '/api/check-status' && method === 'GET'
+  const isLocation = path === '/api/get-location' && method === 'GET'
+  const isNotify = path === '/api/notify' && method === 'POST'
+  const isConfirm = path === '/api/owner-confirm' && method === 'POST'
+  const isOwnerPage = path === '/owner-confirm' && method === 'GET'
+  if (isStatus && idParam === null) {
+    return json({ status: 'waiting', ownerLocation: null, notifiedAt: null, lastReminderAt: null })
+  }
+  if (isLocation && idParam === null && token === null) return errorResponse('No location', 404)
+  if (!isStatus && !isLocation && !isNotify && !isConfirm && !isOwnerPage) return errorResponse('Not found', 404)
+
+  const profile = url.searchParams.get('profile')
+  if (isOwnerPage) return ownerPage(profile, idParam, token)
+  if (!isDualProfile(profile)) return errorResponse('Invalid profile', 400)
+  if ((idParam !== null || !isNotify) && !UUID.test(idParam || '')) return errorResponse('Invalid request ID', 400)
+  const id = idParam !== null ? idParam.toLowerCase() : crypto.randomUUID()
+  const key = `request:${profile}:${id}`
+
+  if (isNotify) return notify(request, url, profile, id, key, idParam !== null)
+  if (isStatus) {
+    const { record, confirmation } = await readRequest(key)
+    if (expired(record)) return errorResponse('Request expired', 410)
+    const state = publicState(id, record, confirmation)
+    if (!confirmation && state.serverNow - record.notifiedAt >= PHONE_DELAY) {
+      const phone = await setting('PHONE_NUMBER', profile)
+      if (phone) state.phone = phone
+    }
+    return json(state)
   }
 
-  if (path === '/api/notify' && request.method === 'POST') {
-    return handleNotify(request, url, getProfileKeyFromUrl(url));
-  }
+  if (!UUID.test(token || '')) return errorResponse('Invalid owner token', 403)
+  if (isConfirm) return confirm(request, key, token)
+  const record = await MOVE_CAR_STATUS.get(key, { type: 'json', cacheTtl: KV_CACHE_SECONDS })
+  const problem = checkOwner(record, token)
+  if (problem) return problem
+  return record.location ? json(withMapLinks(record.location)) : errorResponse('No location', 404)
+}
 
-  if (path === '/api/get-location') {
-    return handleGetLocation(getProfileKeyFromUrl(url));
+async function ownerPage(profile, id, token) {
+  const invalid = { noticeTitle: '确认链接无效', notice: '请从最新的挪车通知打开确认页。' }
+  if (!isDualProfile(profile)) return html('him', 'notice', invalid, 403)
+  if (!UUID.test(id || '') || !UUID.test(token || '')) return html(profile, 'notice', invalid, 403)
+  const { record, confirmation } = await readRequest(`request:${profile}:${id.toLowerCase()}`)
+  if (expired(record)) {
+    return html(profile, 'notice', {
+      noticeTitle: '未找到这条请求',
+      notice: '如果刚收到通知，请稍后刷新。超过 10 分钟，请让对方重新扫码。<a href="">刷新页面</a>'
+    }, 410)
   }
-
-  if (path === '/api/owner-confirm' && request.method === 'POST') {
-    return handleOwnerConfirmAction(request, getProfileKeyFromUrl(url));
+  if (record.token !== token) return html(profile, 'notice', invalid, 403)
+  if (confirmation) {
+    return html(profile, 'notice', { noticeTitle: '已确认挪车', notice: '你已确认这条请求，无需再次操作。' })
   }
+  const point = parseLocation(record.location)
+  if (!point) return html(profile, 'owner', { map: '<p id="mapHint">对方未共享位置。</p>' })
+  const { amapUrl, appleUrl } = generateMapUrls(point.lat, point.lng)
+  const map = `<p id="mapHint">对方已共享位置。</p><div id="mapArea" class="links">
+    <a id="amapLink" rel="noreferrer" href="${amapUrl.replaceAll('&', '&amp;')}">高德地图</a>
+    <a id="appleLink" rel="noreferrer" href="${appleUrl.replaceAll('&', '&amp;')}">Apple 地图</a>
+  </div>`
+  return html(profile, 'owner', { map })
+}
 
-  if (path === '/api/check-status') {
-    const profileKey = getProfileKeyFromUrl(url);
-    const status = await MOVE_CAR_STATUS.get(getStorageKey(profileKey, 'notify_status'));
-    const ownerLocation = await MOVE_CAR_STATUS.get(getStorageKey(profileKey, 'owner_location'));
-    const notifiedAt = await MOVE_CAR_STATUS.get(getStorageKey(profileKey, 'notified_at'));
-    const lastReminderAt = await MOVE_CAR_STATUS.get(getStorageKey(profileKey, 'last_reminder_at'));
-    return json({
-      status: status || 'waiting',
-      ownerLocation: ownerLocation ? JSON.parse(ownerLocation) : null,
-      notifiedAt: notifiedAt ? Number(notifiedAt) : null,
-      lastReminderAt: lastReminderAt ? Number(lastReminderAt) : null
-    });
+async function readRequest(key) {
+  const confirmationKey = `${key}:confirmation`
+  const entries = await MOVE_CAR_STATUS.get([key, confirmationKey], { type: 'json', cacheTtl: KV_CACHE_SECONDS })
+  return { record: entries.get(key), confirmation: entries.get(confirmationKey) }
+}
+
+function expired(record) {
+  return !record || Date.now() >= record.notifiedAt + REQUEST_LIFETIME
+}
+
+function writeRecord(key, value, notifiedAt) {
+  const remaining = Math.ceil((notifiedAt + REQUEST_LIFETIME - Date.now()) / 1000)
+  // KV requires at least 60 seconds. Reads enforce the exact request deadline.
+  return MOVE_CAR_STATUS.put(key, JSON.stringify(value), { expirationTtl: Math.max(60, remaining) })
+}
+
+async function withRequestWrite(key, operation) {
+  while (pendingWrites.has(key)) await pendingWrites.get(key)
+  let release
+  pendingWrites.set(key, new Promise(resolve => { release = resolve }))
+  try {
+    return await operation()
+  } finally {
+    pendingWrites.delete(key)
+    release()
   }
+}
 
-  if (path === '/owner-confirm') {
-    return renderOwnerPage(getProfileConfig(getProfileKeyFromUrl(url)));
+function publicState(id, record, confirmation) {
+  return {
+    id,
+    status: confirmation ? 'confirmed' : 'waiting',
+    notifiedAt: record.notifiedAt,
+    expiresAt: record.notifiedAt + REQUEST_LIFETIME,
+    lastReminderAt: record.lastReminderAt,
+    serverNow: Date.now(),
+    ownerLocation: confirmation?.location
+      ? { ...withMapLinks(confirmation.location), timestamp: confirmation.timestamp }
+      : null
   }
+}
 
-  const activeProfileKey = await getActiveProfileKey()
-  return renderMainPage(url.origin, getProfileConfig(activeProfileKey));
+async function readBody(request) {
+  const body = await request.json().catch(() => null)
+  return body && typeof body === 'object' && !Array.isArray(body) ? body : null
+}
+
+function parseLocation(location) {
+  if (location == null) return null
+  const { lat, lng } = location
+  if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) return undefined
+  return { lat, lng }
+}
+
+function checkOwner(record, token) {
+  if (expired(record)) return errorResponse('Request expired', 410)
+  if (record.token !== token) return errorResponse('Invalid owner token', 403)
+  return null
+}
+
+async function confirm(request, key, token) {
+  const body = await readBody(request)
+  if (!body) return errorResponse('Invalid request body', 400)
+  const location = parseLocation(body.location)
+  if (location === undefined) return errorResponse('Invalid location', 400)
+
+  return withRequestWrite(key, async () => {
+    const { record, confirmation } = await readRequest(key)
+    const problem = checkOwner(record, token)
+    if (problem) return problem
+    if (!confirmation) {
+      await writeRecord(`${key}:confirmation`, { location, timestamp: Date.now() }, record.notifiedAt)
+    }
+    return json({ success: true })
+  })
+}
+
+async function notify(request, url, profile, id, key, hasId) {
+  const body = await readBody(request)
+  if (!body || (body.message != null && typeof body.message !== 'string')
+    || (body.isRetry !== undefined && typeof body.isRetry !== 'boolean')) {
+    return errorResponse('Invalid request body', 400)
+  }
+  const location = parseLocation(body.location)
+  if (location === undefined) return errorResponse('Invalid location', 400)
+  if (body.isRetry && !hasId) return errorResponse('Invalid request ID', 400)
+
+  return withRequestWrite(key, async () => {
+    const { record, confirmation } = hasId ? await readRequest(key) : {}
+    if ((record || body.isRetry) && expired(record)) return errorResponse('Request expired', 410)
+    if (record && !body.isRetry) return json({ success: true, ...publicState(id, record, confirmation) })
+    if (body.isRetry) {
+      if (confirmation) return json({ error: 'Request confirmed', ...publicState(id, record, confirmation) }, 409)
+      const nextReminderAt = Math.max(record.notifiedAt + FIRST_REMINDER_DELAY, record.lastReminderAt + REMINDER_COOLDOWN)
+      const seconds = Math.ceil((nextReminderAt - Date.now()) / 1000)
+      if (seconds > 0) return json({ error: 'Reminder cooldown' }, 429, { 'Retry-After': String(seconds) })
+    }
+
+    const barkUrl = await setting('BARK_URL', profile)
+    if (!barkUrl) return json({ success: false, error: 'Bark unavailable' }, 503)
+    const notification = record || {
+      origin: url.origin,
+      token: crypto.randomUUID(),
+      location
+    }
+    const message = body.isRetry
+      ? '再次通知：请尽快挪车'
+      : (body.message || '').replace(/\s+/g, ' ').trim().slice(0, 140).replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
+        || '车旁有人等待'
+    if (!record && !location) await new Promise(resolve => setTimeout(resolve, NO_LOCATION_DELAY))
+    const delivered = await sendBark(barkUrl, profile, id, notification, message)
+    if (!delivered) return json({ success: false, error: 'Bark notification failed' }, 502)
+
+    const now = Date.now()
+    notification.notifiedAt ??= now
+    notification.lastReminderAt = now
+    if (expired(notification)) return errorResponse('Request expired', 410)
+    await writeRecord(key, notification, notification.notifiedAt)
+    return json({ success: true, ...publicState(id, notification, null) })
+  })
+}
+
+async function sendBark(barkUrl, profile, id, notification, message) {
+  try {
+    const callback = new URL('/owner-confirm', notification.origin)
+    callback.searchParams.set('id', id)
+    callback.searchParams.set('token', notification.token)
+    callback.searchParams.set('profile', profile)
+
+    const body = [
+      '🚗 挪车请求',
+      `💬 留言: ${message}`,
+      notification.location ? '📍 已附带位置信息，点击查看' : '⚠️ 未提供位置信息'
+    ].join('\n')
+    const push = new URL(barkUrl)
+    push.pathname = `${push.pathname.replace(/\/+$/, '')}/挪车请求/${encodeURIComponent(body)}`
+    for (const [key, value] of Object.entries({
+      group: 'MoveCar',
+      level: 'critical',
+      call: '1',
+      sound: 'minuet',
+      icon: 'https://cdn-icons-png.flaticon.com/512/741/741407.png',
+      url: callback.href
+    })) {
+      push.searchParams.set(key, value)
+    }
+
+    const response = await fetch(push.href, { redirect: 'manual', signal: AbortSignal.timeout(BARK_DEADLINE) })
+    return response.ok && (await response.json())?.code === 200
+  } catch {
+    return false
+  }
+}
+
+function withMapLinks(location) {
+  return { ...location, ...generateMapUrls(location.lat, location.lng) }
 }
 
 // WGS-84 转 GCJ-02 (中国国测局坐标系)
 function wgs84ToGcj02(lat, lng) {
-  const a = 6378245.0;
-  const ee = 0.00669342162296594323;
+  const a = 6378245.0
+  const ee = 0.00669342162296594323
 
-  if (outOfChina(lat, lng)) return { lat, lng };
+  if (outOfChina(lat, lng)) return { lat, lng }
 
-  let dLat = transformLat(lng - 105.0, lat - 35.0);
-  let dLng = transformLng(lng - 105.0, lat - 35.0);
-  const radLat = lat / 180.0 * Math.PI;
-  let magic = Math.sin(radLat);
-  magic = 1 - ee * magic * magic;
-  const sqrtMagic = Math.sqrt(magic);
-  dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * Math.PI);
-  dLng = (dLng * 180.0) / (a / sqrtMagic * Math.cos(radLat) * Math.PI);
-  return { lat: lat + dLat, lng: lng + dLng };
+  let dLat = transformLat(lng - 105.0, lat - 35.0)
+  let dLng = transformLng(lng - 105.0, lat - 35.0)
+  const radLat = lat / 180.0 * Math.PI
+  let magic = Math.sin(radLat)
+  magic = 1 - ee * magic * magic
+  const sqrtMagic = Math.sqrt(magic)
+  dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * Math.PI)
+  dLng = (dLng * 180.0) / (a / sqrtMagic * Math.cos(radLat) * Math.PI)
+  return { lat: lat + dLat, lng: lng + dLng }
 }
 
 function outOfChina(lat, lng) {
-  return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
+  return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271
 }
 
 function transformLat(x, y) {
-  let ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
-  ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
-  ret += (20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin(y / 3.0 * Math.PI)) * 2.0 / 3.0;
-  ret += (160.0 * Math.sin(y / 12.0 * Math.PI) + 320 * Math.sin(y * Math.PI / 30.0)) * 2.0 / 3.0;
-  return ret;
+  let ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x))
+  ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0
+  ret += (20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin(y / 3.0 * Math.PI)) * 2.0 / 3.0
+  ret += (160.0 * Math.sin(y / 12.0 * Math.PI) + 320 * Math.sin(y * Math.PI / 30.0)) * 2.0 / 3.0
+  return ret
 }
 
 function transformLng(x, y) {
-  let ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
-  ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
-  ret += (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0;
-  ret += (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
-  return ret;
+  let ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x))
+  ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0
+  ret += (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0
+  ret += (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0
+  return ret
 }
 
 function generateMapUrls(lat, lng) {
-  const gcj = wgs84ToGcj02(lat, lng);
+  const gcj = wgs84ToGcj02(lat, lng)
   return {
     amapUrl: `https://uri.amap.com/marker?position=${gcj.lng},${gcj.lat}&name=位置`,
     appleUrl: `https://maps.apple.com/?ll=${gcj.lat},${gcj.lng}&q=位置`
-  };
-}
-
-async function handleNotify(request, url, profileKey) {
-  try {
-    const profile = getProfileConfig(profileKey)
-    const body = await request.json();
-    const message = body.message || '车旁有人等待';
-    const location = body.location || null;
-    const delayed = body.delayed || false;
-    const isRetry = body.isRetry === true;
-    const now = Date.now();
-
-    const confirmUrl = encodeURIComponent(`${url.origin}/owner-confirm?profile=${profile.key}`);
-
-    let notifyBody = '🚗 挪车请求';
-    if (message) notifyBody += `\\n💬 留言: ${message}`;
-
-    if (location && location.lat && location.lng) {
-      const urls = generateMapUrls(location.lat, location.lng);
-      notifyBody += '\\n📍 已附带位置信息，点击查看';
-
-      await MOVE_CAR_STATUS.put(getStorageKey(profile.key, 'requester_location'), JSON.stringify({
-        lat: location.lat,
-        lng: location.lng,
-        ...urls
-      }), { expirationTtl: CONFIG.KV_TTL });
-    } else {
-      notifyBody += '\\n⚠️ 未提供位置信息';
-    }
-
-    if (!isRetry) {
-      await MOVE_CAR_STATUS.put(getStorageKey(profile.key, 'notified_at'), String(now), { expirationTtl: 600 });
-      await MOVE_CAR_STATUS.delete(getStorageKey(profile.key, 'owner_location'));
-    }
-    await MOVE_CAR_STATUS.put(getStorageKey(profile.key, 'last_reminder_at'), String(now), { expirationTtl: 600 });
-    await MOVE_CAR_STATUS.put(getStorageKey(profile.key, 'notify_status'), 'waiting', { expirationTtl: 600 });
-
-    if (delayed) {
-      await new Promise(resolve => setTimeout(resolve, 30000));
-    }
-
-    if (!profile.barkUrl) {
-      throw new Error(`未配置 ${profile.key} 的 Bark URL`);
-    }
-
-    const barkApiUrl = `${profile.barkUrl}/挪车请求/${encodeURIComponent(notifyBody)}?group=MoveCar&level=critical&call=1&sound=minuet&icon=https://cdn-icons-png.flaticon.com/512/741/741407.png&url=${confirmUrl}`;
-
-    const barkResponse = await fetch(barkApiUrl);
-    if (!barkResponse.ok) throw new Error('Bark API Error');
-
-    return json({ success: true, profile: profile.key });
-  } catch (error) {
-    return json({ success: false, error: error.message }, 500);
   }
 }
 
-async function handleGetLocation(profileKey) {
-  const data = await MOVE_CAR_STATUS.get(getStorageKey(profileKey, 'requester_location'));
-  if (data) {
-    return new Response(data, { headers: { 'Content-Type': 'application/json' } });
-  }
-  return json({ error: 'No location' }, 404);
+const palettes = {"blue":":root{--ink: #102347;--muted: #536582;--accent: #1556d6;--bright: #246bf1;--deep: #1046c8;--tint: #edf4ff;--line: #dbe5f5;--field: #f8faff;--sky: #f6faff;--horizon: #d1e5ff;--shadow: #236ced33}","pink":":root{--ink: #471c38;--muted: #79546c;--accent: #b51c64;--bright: #d62972;--deep: #aa1556;--tint: #ffedf4;--line: #f3d9e6;--field: #fff8fb;--sky: #fff7fa;--horizon: #ffd4e7;--shadow: #d434752a}"}
+const car = "<svg id=\"car\" viewBox=\"0 0 400 175\" role=\"img\" aria-label=\"银灰色理想 i6\"><defs><radialGradient id=\"shade\"><stop stop-color=\"#10131c\"/><stop offset=\".46\" stop-color=\"#10131c\" stop-opacity=\".84\"/><stop offset=\"1\" stop-color=\"#15223c\" stop-opacity=\"0\"/></radialGradient></defs><g fill=\"url(#shade)\" transform=\"rotate(1.6 204 148)\"><ellipse cx=\"198\" cy=\"147\" rx=\"195\" ry=\"20\" opacity=\".22\"/><ellipse cx=\"196\" cy=\"140\" rx=\"192\" ry=\"16\"/><ellipse cx=\"63\" cy=\"154\" rx=\"36\" ry=\"4\" opacity=\".36\"/><ellipse cx=\"250\" cy=\"155\" rx=\"44\" ry=\"5\" opacity=\".36\"/><ellipse cx=\"330\" cy=\"147\" rx=\"38\" ry=\"5\" opacity=\".36\"/></g><image href=\"data:image/webp;base64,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\" x=\"11\" y=\"9\" width=\"378\" height=\"151.2\"/><g id=\"beam\" opacity=\"0\" fill=\"none\" stroke-linecap=\"round\"><path stroke=\"#b1f6ff\" stroke-width=\"5\" opacity=\".5\" d=\"M242 60q47 2 86 1.6\"/><path stroke=\"white\" stroke-width=\"1.5\" d=\"M242 60q47 2 86 1.6\"/></g></svg>"
+
+function renderPage(html, profile) {
+  const pink = profile === 'her'
+  return html.replace('@profile', profile).replace('@theme', pink ? '#b83280' : '#121a2f')
+    .replace('@palette', pink ? palettes.pink : palettes.blue).replace('@car', car)
 }
 
-async function handleOwnerConfirmAction(request, profileKey) {
-  try {
-    const body = await request.json();
-    const ownerLocation = body.location || null;
-
-    if (ownerLocation) {
-      const urls = generateMapUrls(ownerLocation.lat, ownerLocation.lng);
-      await MOVE_CAR_STATUS.put(getStorageKey(profileKey, 'owner_location'), JSON.stringify({
-        lat: ownerLocation.lat,
-        lng: ownerLocation.lng,
-        ...urls,
-        timestamp: Date.now()
-      }), { expirationTtl: CONFIG.KV_TTL });
-    }
-
-    await MOVE_CAR_STATUS.put(getStorageKey(profileKey, 'notify_status'), 'confirmed', { expirationTtl: 600 });
-    return json({ success: true, profile: profileKey });
-  } catch (error) {
-    await MOVE_CAR_STATUS.put(getStorageKey(profileKey, 'notify_status'), 'confirmed', { expirationTtl: 600 });
-    return json({ success: true, profile: profileKey });
-  }
-}
-
-function renderMainPage(origin, profile) {
-  const phone = profile.phone || '';
-  const c = profile.colors;
-  const copy = profile.copy;
-
-  const html = `
-  <!DOCTYPE html>
-  <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="theme-color" content="${profile.themeColor}">
-    <title>通知车主挪车</title>
-    <style>
-      :root {
-        --sat: env(safe-area-inset-top, 0px);
-        --sar: env(safe-area-inset-right, 0px);
-        --sab: env(safe-area-inset-bottom, 0px);
-        --sal: env(safe-area-inset-left, 0px);
-        --panel: rgba(255, 255, 255, 0.82);
-        --panel-strong: rgba(255, 255, 255, 0.94);
-        --text: #0f172a;
-        --muted: #64748b;
-        --line: rgba(148, 163, 184, 0.18);
-        --accent: ${c.accent};
-        --accent-dark: ${c.accentDark};
-        --success: ${c.success};
-        --warn: ${c.warn};
-        --danger: ${c.danger};
-        --shadow: 0 24px 60px rgba(15, 23, 42, 0.14);
-      }
-      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; margin: 0; padding: 0; }
-      html {
-        font-size: 16px;
-        -webkit-text-size-adjust: 100%;
-      }
-      html, body { height: 100%; }
-      body {
-        font-family: "Avenir Next", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-        color: var(--text);
-        background:
-          radial-gradient(circle at top left, ${c.bodyGlowStart}, transparent 28%),
-          radial-gradient(circle at top right, ${c.bodyGlowEnd}, transparent 24%),
-          linear-gradient(180deg, ${c.bodyBgStart} 0%, ${c.bodyBgMid} 38%, ${c.bodyBgEnd} 100%);
-        min-height: 100vh;
-        min-height: -webkit-fill-available;
-        padding: clamp(16px, 4vw, 24px);
-        padding-top: calc(clamp(16px, 4vw, 24px) + var(--sat));
-        padding-bottom: calc(clamp(16px, 4vw, 24px) + var(--sab));
-        padding-left: calc(clamp(16px, 4vw, 24px) + var(--sal));
-        padding-right: calc(clamp(16px, 4vw, 24px) + var(--sar));
-        display: flex;
-        justify-content: center;
-        align-items: flex-start;
-      }
-      body::before {
-        content: '';
-        position: fixed;
-        width: 220px;
-        height: 220px;
-        top: -56px;
-        right: -40px;
-        border-radius: 999px;
-        background: ${c.bodyBlobTop};
-        filter: blur(24px);
-        z-index: -1;
-      }
-      body::after {
-        content: '';
-        position: fixed;
-        width: 180px;
-        height: 180px;
-        left: -32px;
-        bottom: 12%;
-        border-radius: 999px;
-        background: ${c.bodyBlobBottom};
-        filter: blur(24px);
-        z-index: -1;
-      }
-
-      .container {
-        width: 100%;
-        max-width: 520px;
-        display: flex;
-        flex-direction: column;
-        gap: clamp(14px, 3vw, 18px);
-      }
-
-      .card {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: clamp(24px, 5vw, 30px);
-        padding: clamp(18px, 4vw, 28px);
-        box-shadow: var(--shadow);
-        backdrop-filter: blur(18px);
-        -webkit-backdrop-filter: blur(18px);
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
-      }
-      @media (hover: hover) {
-        .card:hover { transform: translateY(-2px); box-shadow: 0 28px 70px rgba(15, 23, 42, 0.16); }
-      }
-      .card:active { transform: scale(0.98); }
-
-      .header {
-        text-align: left;
-        padding: clamp(22px, 5vw, 34px);
-        background:
-          linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.78)),
-          linear-gradient(135deg, ${c.headerBgStart}, ${c.headerBgEnd});
-        position: relative;
-        overflow: hidden;
-      }
-      .header::after {
-        content: '';
-        position: absolute;
-        width: 180px;
-        height: 180px;
-        right: -44px;
-        bottom: -72px;
-        border-radius: 999px;
-        background: radial-gradient(circle, ${c.headerGlow}, transparent 70%);
-      }
-      .hero-top {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 16px;
-      }
-      .icon-wrap {
-        width: clamp(62px, 16vw, 82px);
-        height: clamp(62px, 16vw, 82px);
-        background: linear-gradient(135deg, var(--accent-dark) 0%, var(--accent) 100%);
-        border-radius: clamp(20px, 5vw, 26px);
-        display: flex; align-items: center; justify-content: center;
-        margin: 0 0 clamp(18px, 3vw, 24px);
-        box-shadow: 0 16px 36px ${profile.key === 'her' ? 'rgba(219, 39, 119, 0.28)' : 'rgba(29, 78, 216, 0.28)'};
-      }
-      .icon-wrap span { font-size: clamp(30px, 8vw, 42px); }
-      .header h1 {
-        font-size: clamp(28px, 7vw, 40px);
-        font-weight: 700;
-        color: var(--text);
-        margin-bottom: 8px;
-        letter-spacing: -0.04em;
-        line-height: 1.06;
-      }
-      .header p {
-        font-size: clamp(14px, 3.5vw, 16px);
-        color: var(--muted);
-        font-weight: 500;
-        line-height: 1.6;
-      }
-      .hero-note {
-        margin-top: 16px;
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        padding: 10px 14px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.76);
-        border: 1px solid rgba(148, 163, 184, 0.14);
-        color: var(--muted);
-        font-size: 13px;
-        font-weight: 600;
-      }
-      .section-bar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 0 18px 10px;
-      }
-      .section-title {
-        font-size: 14px;
-        font-weight: 700;
-        color: var(--text);
-      }
-      .section-copy {
-        font-size: 13px;
-        color: var(--muted);
-      }
-
-      .input-card {
-        padding: 0;
-        overflow: hidden;
-        background: var(--panel-strong);
-      }
-      .input-card textarea {
-        width: 100%;
-        min-height: clamp(112px, 24vw, 144px);
-        border: none;
-        padding: clamp(18px, 4vw, 24px) clamp(18px, 4vw, 24px) 12px;
-        font-size: clamp(15px, 4vw, 17px);
-        font-family: inherit;
-        resize: none;
-        outline: none;
-        color: var(--text);
-        background: transparent;
-        line-height: 1.7;
-      }
-      .input-card textarea::placeholder { color: #94a3b8; }
-      .tags {
-        display: flex;
-        gap: clamp(8px, 2vw, 10px);
-        padding: 0 clamp(14px, 3vw, 18px) clamp(16px, 3vw, 18px);
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        scrollbar-width: none;
-      }
-      .tags::-webkit-scrollbar { display: none; }
-      .tag {
-        background: ${c.tagBg};
-        color: ${c.tagText};
-        padding: clamp(9px, 2vw, 12px) clamp(12px, 3vw, 16px);
-        border-radius: 999px;
-        font-size: clamp(13px, 3.5vw, 14px);
-        font-weight: 600;
-        white-space: nowrap;
-        cursor: pointer;
-        transition: all 0.2s;
-        border: 1px solid ${c.tagBorder};
-        min-height: 42px;
-        display: flex;
-        align-items: center;
-      }
-      .tag:active { transform: scale(0.98); }
-
-      .loc-card {
-        display: flex;
-        align-items: center;
-        gap: clamp(10px, 3vw, 16px);
-        padding: clamp(14px, 3.5vw, 22px) clamp(16px, 4vw, 24px);
-        cursor: pointer;
-        min-height: 64px;
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(248, 250, 252, 0.96));
-      }
-      .loc-icon {
-        width: clamp(44px, 11vw, 56px);
-        height: clamp(44px, 11vw, 56px);
-        border-radius: clamp(14px, 3.5vw, 18px);
-        display: flex; align-items: center; justify-content: center;
-        font-size: clamp(22px, 5.5vw, 28px);
-        transition: all 0.3s;
-        flex-shrink: 0;
-      }
-      .loc-icon.loading { background: #fff7ed; color: var(--warn); }
-      .loc-icon.success { background: ${profile.key === 'her' ? '#fdf2f8' : '#ecfdf5'}; color: var(--success); }
-      .loc-icon.error { background: #fef2f2; color: var(--danger); }
-      .loc-content { flex: 1; min-width: 0; }
-      .loc-title {
-        font-size: clamp(15px, 4vw, 18px);
-        font-weight: 600;
-        color: var(--text);
-      }
-      .loc-status {
-        font-size: clamp(12px, 3.2vw, 14px);
-        color: var(--muted);
-        margin-top: 3px;
-        line-height: 1.5;
-      }
-      .loc-status.success { color: var(--success); }
-      .loc-status.error { color: var(--danger); }
-
-      .btn-main {
-        background: linear-gradient(135deg, var(--accent-dark) 0%, var(--accent) 100%);
-        color: white;
-        border: none;
-        padding: clamp(18px, 4vw, 22px);
-        border-radius: clamp(18px, 4vw, 24px);
-        font-size: clamp(16px, 4.2vw, 18px);
-        font-weight: 700;
-        cursor: pointer;
-        display: flex; align-items: center; justify-content: center; gap: 10px;
-        box-shadow: 0 20px 34px ${profile.key === 'her' ? 'rgba(219, 39, 119, 0.24)' : 'rgba(29, 78, 216, 0.25)'};
-        transition: all 0.2s;
-        min-height: 60px;
-      }
-      .btn-main:active { transform: translateY(1px) scale(0.99); }
-      .btn-main:disabled {
-        background: linear-gradient(135deg, #94a3b8 0%, #64748b 100%);
-        box-shadow: none;
-        cursor: not-allowed;
-      }
-
-      .toast {
-        position: fixed;
-        top: calc(20px + var(--sat));
-        left: 50%;
-        transform: translateX(-50%) translateY(-100px);
-        background: rgba(15, 23, 42, 0.92);
-        padding: clamp(12px, 3vw, 16px) clamp(20px, 5vw, 32px);
-        border-radius: 999px;
-        font-size: clamp(13px, 3.5vw, 15px);
-        font-weight: 600;
-        color: white;
-        box-shadow: 0 18px 34px rgba(15, 23, 42, 0.22);
-        opacity: 0;
-        transition: all 0.28s ease;
-        z-index: 100;
-        max-width: calc(100vw - 40px);
-      }
-      .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-
-      #successView { display: none; }
-      .success-card {
-        text-align: left;
-        background:
-          linear-gradient(135deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.82)),
-          linear-gradient(135deg, ${profile.key === 'her' ? '#ffe4ef, #fff1f7' : '#dcfce7, #ecfdf5'});
-        border: 1px solid ${profile.key === 'her' ? 'rgba(219, 39, 119, 0.18)' : 'rgba(5, 150, 105, 0.18)'};
-      }
-      .success-icon {
-        width: 58px;
-        height: 58px;
-        border-radius: 20px;
-        display: grid;
-        place-items: center;
-        background: linear-gradient(135deg, ${profile.key === 'her' ? '#db2777, #f472b6' : '#059669, #10b981'});
-        color: white;
-        font-size: clamp(28px, 8vw, 32px);
-        margin-bottom: clamp(12px, 3vw, 20px);
-        box-shadow: 0 16px 30px ${profile.key === 'her' ? 'rgba(219, 39, 119, 0.24)' : 'rgba(5, 150, 105, 0.26)'};
-      }
-      .success-card h2 {
-        color: var(--text);
-        margin-bottom: 8px;
-        font-size: clamp(24px, 6vw, 30px);
-        letter-spacing: -0.04em;
-      }
-      .success-card p {
-        color: var(--muted);
-        font-size: clamp(14px, 3.5vw, 16px);
-        line-height: 1.6;
-      }
-      .success-meta {
-        display: flex;
-        gap: 10px;
-        flex-wrap: wrap;
-        margin-top: 16px;
-      }
-      .success-pill {
-        padding: 10px 14px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.72);
-        border: 1px solid ${profile.key === 'her' ? 'rgba(244, 114, 182, 0.18)' : 'rgba(5, 150, 105, 0.14)'};
-        color: ${profile.key === 'her' ? '#9d174d' : '#065f46'};
-        font-size: 13px;
-        font-weight: 700;
-      }
-
-      .owner-card {
-        background: rgba(255, 255, 255, 0.94);
-        border: 1px solid var(--line);
-        text-align: left;
-      }
-      .owner-card.hidden { display: none; }
-      .owner-card h3 {
-        color: var(--text);
-        margin-bottom: 8px;
-        font-size: clamp(19px, 4.5vw, 24px);
-        letter-spacing: -0.03em;
-      }
-      .owner-card p {
-        color: var(--muted);
-        margin-bottom: 16px;
-        font-size: clamp(14px, 3.5vw, 16px);
-        line-height: 1.6;
-      }
-      .owner-card .map-links {
-        display: flex;
-        gap: clamp(8px, 2vw, 14px);
-        flex-wrap: wrap;
-      }
-      .owner-card .map-btn {
-        flex: 1;
-        min-width: 120px;
-        padding: clamp(12px, 3vw, 16px);
-        border-radius: clamp(12px, 3vw, 16px);
-        text-decoration: none;
-        font-weight: 600;
-        font-size: clamp(13px, 3.5vw, 15px);
-        text-align: center;
-        min-height: 48px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-      .map-btn.amap { background: ${c.mapPrimary}; color: white; }
-      .map-btn.apple { background: ${c.mapSecondary}; color: white; }
-
-      .action-card {
-        display: flex;
-        flex-direction: column;
-        gap: clamp(10px, 2.5vw, 14px);
-        background: var(--panel-strong);
-      }
-      .action-hint {
-        text-align: left;
-        font-size: clamp(13px, 3.5vw, 15px);
-        color: var(--muted);
-        margin-bottom: 4px;
-        line-height: 1.6;
-      }
-      .action-hint strong {
-        display: block;
-        color: var(--text);
-        font-size: 16px;
-        margin-bottom: 6px;
-        letter-spacing: -0.02em;
-      }
-      .btn-retry, .btn-phone {
-        color: white;
-        border: none;
-        padding: clamp(14px, 3.5vw, 18px);
-        border-radius: clamp(14px, 3.5vw, 18px);
-        font-size: clamp(15px, 4vw, 17px);
-        font-weight: 700;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        transition: all 0.2s;
-        min-height: 52px;
-        text-decoration: none;
-      }
-      .btn-retry {
-        background: ${c.retryBg};
-        color: ${c.retryText};
-        box-shadow: none;
-      }
-      .btn-retry:active { transform: scale(0.98); }
-      .btn-retry:disabled {
-        background: linear-gradient(135deg, #9ca3af 0%, #6b7280 100%);
-        box-shadow: none;
-        cursor: not-allowed;
-      }
-      .btn-phone {
-        background: ${c.phoneBg};
-        box-shadow: 0 18px 30px ${c.phoneShadow};
-      }
-      .btn-phone:active { transform: scale(0.98); }
-
-      @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-      .loading-text { animation: pulse 1.5s ease-in-out infinite; }
-      .loading-text.is-alert {
-        animation: none;
-        color: var(--danger);
-        font-weight: 700;
-      }
-
-      /* 弹窗样式 */
-      .modal-overlay {
-        position: fixed;
-        inset: 0;
-        background: rgba(15, 23, 42, 0.46);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 200;
-        padding: 20px;
-        opacity: 0;
-        visibility: hidden;
-        transition: all 0.28s ease;
-      }
-      .modal-overlay.show {
-        opacity: 1;
-        visibility: visible;
-      }
-      .modal-box {
-        background: rgba(255, 255, 255, 0.96);
-        border-radius: 28px;
-        padding: clamp(24px, 6vw, 32px);
-        max-width: 340px;
-        width: 100%;
-        text-align: center;
-        box-shadow: var(--shadow);
-        transform: translateY(12px) scale(0.96);
-        transition: transform 0.28s ease;
-      }
-      .modal-overlay.show .modal-box {
-        transform: translateY(0) scale(1);
-      }
-      .modal-icon {
-        width: 64px;
-        height: 64px;
-        border-radius: 22px;
-        display: grid;
-        place-items: center;
-        margin: 0 auto 16px;
-        background: ${c.modalIconBg};
-        color: var(--accent);
-        font-size: 30px;
-        margin-bottom: 16px;
-      }
-      .modal-title {
-        font-size: 20px;
-        font-weight: 700;
-        color: var(--text);
-        margin-bottom: 8px;
-        letter-spacing: -0.03em;
-      }
-      .modal-desc {
-        font-size: 14px;
-        color: var(--muted);
-        margin-bottom: 24px;
-        line-height: 1.65;
-      }
-      .modal-buttons {
-        display: flex;
-        gap: 12px;
-      }
-      .modal-btn {
-        flex: 1;
-        padding: 14px 16px;
-        border-radius: 12px;
-        font-size: 15px;
-        font-weight: 600;
-        cursor: pointer;
-        border: none;
-        transition: all 0.2s;
-      }
-      .modal-btn:active { transform: scale(0.96); }
-      .modal-btn-primary {
-        background: linear-gradient(135deg, var(--accent-dark) 0%, var(--accent) 100%);
-        color: white;
-      }
-      .modal-btn-secondary {
-        background: #f1f5f9;
-        color: #64748b;
-      }
-
-      /* iPad / 平板适配 */
-      @media (min-width: 768px) {
-        body {
-          align-items: center;
-        }
-      }
-
-      @media (min-width: 1024px) {
-        .card {
-          padding: 32px;
-        }
-      }
-
-      /* 横屏适配 */
-      @media (orientation: landscape) and (max-height: 500px) {
-        body {
-          align-items: flex-start;
-          padding-top: calc(12px + var(--sat));
-        }
-        .header {
-          padding: 18px;
-        }
-        .icon-wrap {
-          width: 60px;
-          height: 60px;
-          margin-bottom: 12px;
-        }
-        .icon-wrap span { font-size: 32px; }
-        .input-card textarea {
-          min-height: 84px;
-        }
-        .success-icon {
-          width: 48px;
-          height: 48px;
-          font-size: 24px;
-          margin-bottom: 10px;
-        }
-      }
-
-      /* 小屏手机适配 */
-      @media (max-width: 350px) {
-        .container {
-          gap: 10px;
-        }
-        .card {
-          padding: 14px;
-          border-radius: 18px;
-        }
-        .hero-top {
-          flex-direction: column;
-          align-items: flex-start;
-        }
-      .tags {
-          gap: 6px;
-        }
-        .tag {
-          padding: 8px 10px;
-          font-size: 12px;
-        }
-      }
-    </style>
-  </head>
-  <body>
-    <div id="toast" class="toast"></div>
-
-    <!-- 页面加载时的位置提示弹窗 -->
-    <div id="locationTipModal" class="modal-overlay">
-      <div class="modal-box">
-        <div class="modal-icon">📍</div>
-        <div class="modal-title">共享位置会更高效</div>
-        <div class="modal-desc">如果允许定位，车主会更快确认你在现场等待；如果不分享，系统会延迟 30 秒后再发出通知。</div>
-        <div class="modal-buttons">
-          <button class="modal-btn modal-btn-primary" onclick="hideModal('locationTipModal');requestLocation()">继续</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="container" id="mainView">
-      <div class="card header">
-        <div class="hero-top">
-          <div>
-            <h1>呼叫车主挪车</h1>
-            <p>${copy.mainLead}</p>
-          </div>
-          <div class="icon-wrap"><span>🚗</span></div>
-        </div>
-        <div class="hero-note">${copy.heroNote}</div>
-      </div>
-
-      <div class="card input-card">
-        <div class="section-bar">
-          <div class="section-title">给车主留一句话</div>
-          <div class="section-copy">可选，但建议写清楚</div>
-        </div>
-        <textarea id="msgInput" placeholder="例如：您好，您的车暂时挡住通道了，麻烦挪一下，谢谢。"></textarea>
-        <div class="tags">
-          <div class="tag" onclick="addTag('您好，您的车挡住我了，麻烦挪一下。')">挡住通道</div>
-          <div class="tag" onclick="addTag('我就在车旁，麻烦尽快处理，谢谢。')">我在现场</div>
-          <div class="tag" onclick="addTag('电话暂时联系不上，看到后请尽快挪车。')">联系不上</div>
-          <div class="tag" onclick="addTag('只是临时停一下的话，也麻烦帮忙挪开。')">临停提醒</div>
-        </div>
-      </div>
-
-      <div class="card loc-card">
-        <div id="locIcon" class="loc-icon loading">📍</div>
-        <div class="loc-content">
-          <div class="loc-title">我的位置</div>
-          <div id="locStatus" class="loc-status">等待获取定位，用于帮助车主快速确认你的位置。</div>
-        </div>
-      </div>
-
-      <button id="notifyBtn" class="card btn-main" onclick="sendNotify()">
-        <span>发送通知</span>
-        <span>→</span>
-      </button>
-    </div>
-
-    <div class="container" id="successView">
-      <div class="card success-card">
-        <span class="success-icon">✓</span>
-        <h2>通知已发出</h2>
-        <p id="waitingText" class="loading-text">正在等待车主确认，请保持页面开启。</p>
-        <div class="success-meta">
-          <span class="success-pill">${copy.successPillPrimary}</span>
-          <span class="success-pill">${copy.successPillSecondary}</span>
-        </div>
-      </div>
-
-      <div id="ownerFeedback" class="card owner-card hidden">
-        <h3>车主已确认，正在赶来</h3>
-        <p>如果车主共享了位置，你可以直接打开地图查看对方的大致方向。</p>
-        <div id="ownerMapLinks" class="map-links" style="display:none">
-          <a id="ownerAmapLink" href="#" class="map-btn amap">高德地图</a>
-          <a id="ownerAppleLink" href="#" class="map-btn apple">Apple Maps</a>
-        </div>
-      </div>
-
-      <div id="actionCard" class="card action-card">
-        <p id="actionHint" class="action-hint"><strong>等待车主确认</strong>1 分钟内先观察是否已查看，避免连续提醒。</p>
-        <button id="retryBtn" class="btn-retry" onclick="retryNotify()">
-          <span>再次通知车主</span>
-        </button>
-        <a id="phoneBtn" href="tel:${phone}" class="btn-phone" style="display:none">
-          <span>直接拨打电话</span>
-        </a>
-      </div>
-    </div>
-
-    <script>
-      let userLocation = null;
-      let checkTimer = null;
-      let uiTimer = null;
-      let notificationStartedAt = null;
-      let lastReminderAt = null;
-      const activeProfile = '${profile.key}';
-      const FOLLOW_UP = {
-        noResponseMs: 60 * 1000,
-        retryEnableMs: 3 * 60 * 1000,
-        callEnableMs: 5 * 60 * 1000,
-        retryCooldownMs: 60 * 1000
-      };
-
-      // 页面加载时显示提示弹窗
-      window.onload = () => {
-        showModal('locationTipModal');
-      };
-
-      function showModal(id) {
-        document.getElementById(id).classList.add('show');
-      }
-
-      function hideModal(id) {
-        document.getElementById(id).classList.remove('show');
-      }
-
-      // 用户点击"我知道了"后请求位置
-      function requestLocation() {
-        const icon = document.getElementById('locIcon');
-        const txt = document.getElementById('locStatus');
-
-        icon.className = 'loc-icon loading';
-        txt.className = 'loc-status';
-        txt.innerText = '正在获取定位，请稍候...';
-
-        if ('geolocation' in navigator) {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => {
-              userLocation = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-              icon.className = 'loc-icon success';
-              txt.className = 'loc-status success';
-              txt.innerText = '已获取位置，发送通知时会一并附带。';
-            },
-            () => {
-              icon.className = 'loc-icon error';
-              txt.className = 'loc-status error';
-              txt.innerText = '未获取到位置，仍可发送通知，但会延迟 30 秒。';
-            },
-            { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-          );
-        } else {
-          icon.className = 'loc-icon error';
-          txt.className = 'loc-status error';
-          txt.innerText = '当前浏览器不支持定位，可直接发送通知。';
-        }
-      }
-
-      function addTag(text) {
-        document.getElementById('msgInput').value = text;
-      }
-
-      // 发送通知
-      async function sendNotify() {
-        const btn = document.getElementById('notifyBtn');
-        const msg = document.getElementById('msgInput').value;
-        const delayed = !userLocation;
-
-        btn.disabled = true;
-        btn.innerHTML = '<span>发送中</span><span>···</span>';
-
-        try {
-          const res = await fetch('/api/notify?profile=' + encodeURIComponent(activeProfile), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: msg, location: userLocation, delayed: delayed })
-          });
-
-          if (res.ok) {
-            showToast(delayed ? '未共享位置，通知将在 30 秒后发出' : '通知发送成功');
-            document.getElementById('mainView').style.display = 'none';
-            document.getElementById('successView').style.display = 'flex';
-            notificationStartedAt = Date.now();
-            lastReminderAt = notificationStartedAt;
-            startFollowUpTimeline();
-            startPolling();
-          } else {
-            throw new Error('API Error');
-          }
-        } catch (e) {
-          showToast('发送失败，请稍后重试');
-          btn.disabled = false;
-          btn.innerHTML = '<span>发送通知</span><span>→</span>';
-        }
-      }
-
-      function startPolling() {
-        let count = 0;
-        checkTimer = setInterval(async () => {
-          count++;
-          if (count > 120) { clearInterval(checkTimer); return; }
-          try {
-            const res = await fetch('/api/check-status?profile=' + encodeURIComponent(activeProfile));
-            const data = await res.json();
-            syncTimelineState(data);
-            if (data.status === 'confirmed') {
-              const fb = document.getElementById('ownerFeedback');
-              fb.classList.remove('hidden');
-              document.getElementById('actionCard').style.display = 'none';
-
-              if (data.ownerLocation && data.ownerLocation.amapUrl) {
-                document.getElementById('ownerMapLinks').style.display = 'flex';
-                document.getElementById('ownerAmapLink').href = data.ownerLocation.amapUrl;
-                document.getElementById('ownerAppleLink').href = data.ownerLocation.appleUrl;
-              }
-
-              clearInterval(checkTimer);
-              if (uiTimer) clearInterval(uiTimer);
-              if(navigator.vibrate) navigator.vibrate([200, 100, 200]);
-            }
-          } catch(e) {}
-        }, 3000);
-      }
-
-      function syncTimelineState(data) {
-        if (data.notifiedAt) {
-          notificationStartedAt = data.notifiedAt;
-        }
-        if (data.lastReminderAt) {
-          lastReminderAt = data.lastReminderAt;
-        }
-        updateFollowUpUI();
-      }
-
-      function startFollowUpTimeline() {
-        updateFollowUpUI();
-        if (uiTimer) clearInterval(uiTimer);
-        uiTimer = setInterval(updateFollowUpUI, 1000);
-      }
-
-      function formatRemaining(ms) {
-        const totalSeconds = Math.max(1, Math.ceil(ms / 1000));
-        const minutes = Math.floor(totalSeconds / 60);
-        const seconds = totalSeconds % 60;
-        return minutes + ':' + String(seconds).padStart(2, '0');
-      }
-
-      function updateFollowUpUI() {
-        if (!notificationStartedAt) return;
-
-        const waitingText = document.getElementById('waitingText');
-        const actionHint = document.getElementById('actionHint');
-        const retryBtn = document.getElementById('retryBtn');
-        const phoneBtn = document.getElementById('phoneBtn');
-        const now = Date.now();
-        const elapsed = now - notificationStartedAt;
-        const retryElapsed = lastReminderAt ? now - lastReminderAt : elapsed;
-        const retryReady = elapsed >= FOLLOW_UP.retryEnableMs && retryElapsed >= FOLLOW_UP.retryCooldownMs;
-        const retryCountdown = Math.max(
-          FOLLOW_UP.retryEnableMs - elapsed,
-          FOLLOW_UP.retryCooldownMs - retryElapsed,
-          0
-        );
-
-        waitingText.classList.remove('is-alert');
-        phoneBtn.style.display = 'none';
-
-        if (elapsed >= FOLLOW_UP.callEnableMs) {
-          waitingText.innerText = '5 分钟未确认，建议直接电话联系。';
-          waitingText.classList.add('is-alert');
-          actionHint.innerHTML = '<strong>建议直接电话联系</strong>已经等待较久，如仍无回应，电话通常更直接。';
-          phoneBtn.style.display = 'flex';
-        } else if (elapsed >= FOLLOW_UP.retryEnableMs) {
-          waitingText.innerText = '3 分钟未确认，可以再次提醒车主。';
-          actionHint.innerHTML = '<strong>可以再次提醒</strong>如果仍未回应，可以补发一次提醒。';
-        } else if (elapsed >= FOLLOW_UP.noResponseMs) {
-          waitingText.innerText = '1 分钟未确认，暂未回应。';
-          actionHint.innerHTML = '<strong>暂未回应</strong>先稍等一下，3 分钟后可再次提醒。';
-        } else {
-          waitingText.innerText = '正在等待车主确认，请保持页面开启。';
-          actionHint.innerHTML = '<strong>等待车主确认</strong>1 分钟内先观察是否已查看，避免连续提醒。';
-        }
-
-        retryBtn.disabled = !retryReady;
-        retryBtn.innerText = retryReady
-          ? '再次通知车主'
-          : '再次通知车主（' + formatRemaining(retryCountdown) + '）';
-      }
-
-      function showToast(text) {
-        const t = document.getElementById('toast');
-        t.innerText = text;
-        t.classList.add('show');
-        setTimeout(() => t.classList.remove('show'), 2600);
-      }
-
-      async function retryNotify() {
-        const btn = document.getElementById('retryBtn');
-        if (!notificationStartedAt) return;
-
-        const now = Date.now();
-        const elapsed = now - notificationStartedAt;
-        const retryElapsed = lastReminderAt ? now - lastReminderAt : elapsed;
-        if (elapsed < FOLLOW_UP.retryEnableMs || retryElapsed < FOLLOW_UP.retryCooldownMs) {
-          updateFollowUpUI();
-          showToast('请稍后再试，当前还在提醒冷却中');
-          return;
-        }
-
-        btn.disabled = true;
-        btn.innerText = '发送中...';
-
-        try {
-          const res = await fetch('/api/notify?profile=' + encodeURIComponent(activeProfile), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: '再次通知：请尽快挪车', location: userLocation, isRetry: true })
-          });
-
-          if (res.ok) {
-            showToast('再次提醒已发送');
-            lastReminderAt = Date.now();
-            document.getElementById('waitingText').innerText = '已再次提醒车主，正在等待对方回应。';
-            updateFollowUpUI();
-          } else {
-            throw new Error('API Error');
-          }
-        } catch (e) {
-          showToast('发送失败，请重试');
-        }
-
-        updateFollowUpUI();
-      }
-    </script>
-  </body>
-  </html>
-  `;
-  return new Response(html, { headers: { 'Content-Type': 'text/html;charset=UTF-8' } });
-}
-
-function renderOwnerPage(profile) {
-  const c = profile.colors;
-  const copy = profile.copy;
-  const html = `
-  <!DOCTYPE html>
-  <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="theme-color" content="${profile.themeColor}">
-    <title>确认挪车</title>
-    <style>
-      :root {
-        --sat: env(safe-area-inset-top, 0px);
-        --sar: env(safe-area-inset-right, 0px);
-        --sab: env(safe-area-inset-bottom, 0px);
-        --sal: env(safe-area-inset-left, 0px);
-        --text: #0f172a;
-        --muted: #64748b;
-        --line: rgba(148, 163, 184, 0.18);
-        --shadow: 0 24px 60px rgba(15, 23, 42, 0.14);
-      }
-      * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-      html {
-        font-size: 16px;
-        -webkit-text-size-adjust: 100%;
-      }
-      body {
-        font-family: "Avenir Next", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-        color: var(--text);
-        background:
-          radial-gradient(circle at top left, ${c.bodyGlowStart}, transparent 28%),
-          radial-gradient(circle at bottom right, ${c.bodyGlowEnd}, transparent 28%),
-          linear-gradient(180deg, ${c.bodyBgStart} 0%, ${c.bodyBgMid} 44%, ${c.bodyBgEnd} 100%);
-        min-height: 100vh;
-        min-height: -webkit-fill-available;
-        padding: clamp(16px, 4vw, 24px);
-        padding-top: calc(clamp(16px, 4vw, 24px) + var(--sat));
-        padding-bottom: calc(clamp(16px, 4vw, 24px) + var(--sab));
-        padding-left: calc(clamp(16px, 4vw, 24px) + var(--sal));
-        padding-right: calc(clamp(16px, 4vw, 24px) + var(--sar));
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-      }
-      .card {
-        background: rgba(255,255,255,0.86);
-        border: 1px solid var(--line);
-        padding: clamp(24px, 6vw, 36px);
-        border-radius: clamp(26px, 6vw, 32px);
-        text-align: center;
-        width: 100%;
-        max-width: 440px;
-        box-shadow: var(--shadow);
-        backdrop-filter: blur(18px);
-        -webkit-backdrop-filter: blur(18px);
-        overflow: hidden;
-      }
-      .emoji {
-        width: 64px;
-        height: 64px;
-        display: grid;
-        place-items: center;
-        margin: 0 auto clamp(16px, 4vw, 24px);
-        border-radius: 22px;
-        background: linear-gradient(135deg, ${c.accentDark}, ${c.accent});
-        color: white;
-        font-size: clamp(28px, 8vw, 34px);
-        margin-bottom: clamp(16px, 4vw, 24px);
-        box-shadow: 0 18px 34px ${profile.key === 'her' ? 'rgba(219, 39, 119, 0.22)' : 'rgba(29, 78, 216, 0.22)'};
-      }
-      h1 {
-        font-size: clamp(28px, 7vw, 34px);
-        color: var(--text);
-        margin-bottom: 8px;
-        line-height: 1.08;
-        letter-spacing: -0.04em;
-      }
-      .subtitle {
-        color: var(--muted);
-        font-size: clamp(14px, 3.5vw, 16px);
-        margin-bottom: clamp(20px, 5vw, 28px);
-        line-height: 1.65;
-      }
-      .info-strip {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 10px;
-        margin-bottom: 20px;
-      }
-      .info-item {
-        padding: 12px 14px;
-        border-radius: 18px;
-        background: ${c.infoItemBg};
-        border: 1px solid rgba(148, 163, 184, 0.14);
-        text-align: left;
-      }
-      .info-item strong {
-        display: block;
-        margin-bottom: 4px;
-        font-size: 14px;
-      }
-      .info-item span {
-        color: var(--muted);
-        font-size: 12px;
-        line-height: 1.5;
-      }
-
-      .map-section {
-        background: ${c.ownerMapBg};
-        border: 1px solid rgba(148, 163, 184, 0.16);
-        border-radius: clamp(14px, 3.5vw, 18px);
-        padding: clamp(14px, 3.5vw, 20px);
-        margin-bottom: clamp(16px, 4vw, 24px);
-        display: none;
-      }
-      .map-section.show { display: block; }
-      .map-section p {
-        font-size: clamp(12px, 3.2vw, 14px);
-        color: var(--muted);
-        margin-bottom: 12px;
-        font-weight: 600;
-        line-height: 1.6;
-      }
-      .map-links {
-        display: flex;
-        gap: clamp(8px, 2vw, 12px);
-        flex-wrap: wrap;
-      }
-      .map-btn {
-        flex: 1;
-        min-width: 110px;
-        padding: clamp(12px, 3vw, 16px);
-        border-radius: clamp(10px, 2.5vw, 14px);
-        text-decoration: none;
-        font-weight: 600;
-        font-size: clamp(13px, 3.5vw, 15px);
-        text-align: center;
-        transition: transform 0.2s;
-        min-height: 48px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-      .map-btn:active { transform: scale(0.96); }
-      .map-btn.amap { background: ${c.mapPrimary}; color: white; }
-      .map-btn.apple { background: ${c.mapSecondary}; color: white; }
-
-      .loc-status {
-        background: #fef3c7;
-        border-radius: clamp(10px, 2.5vw, 14px);
-        padding: clamp(10px, 2.5vw, 14px) clamp(14px, 3.5vw, 18px);
-        margin-bottom: clamp(16px, 4vw, 24px);
-        font-size: clamp(13px, 3.5vw, 15px);
-        color: #92400e;
-        display: none;
-      }
-      .loc-status.show { display: block; }
-      .loc-status.success { background: ${profile.key === 'her' ? '#fdf2f8' : '#d1fae5'}; color: ${profile.key === 'her' ? '#9d174d' : '#065f46'}; }
-      .loc-status.error { background: ${profile.key === 'her' ? '#fce7f3' : '#fee2e2'}; color: ${profile.key === 'her' ? '#9d174d' : '#991b1b'}; }
-
-      .btn {
-        background: linear-gradient(135deg, ${c.accentDark} 0%, ${c.accent} 100%);
-        color: white;
-        border: none;
-        width: 100%;
-        padding: clamp(16px, 4vw, 20px);
-        border-radius: clamp(18px, 3.5vw, 20px);
-        font-size: clamp(16px, 4.2vw, 18px);
-        font-weight: 700;
-        cursor: pointer;
-        box-shadow: 0 18px 30px ${profile.key === 'her' ? 'rgba(219, 39, 119, 0.24)' : 'rgba(29, 78, 216, 0.24)'};
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 10px;
-        transition: all 0.2s;
-        min-height: 56px;
-      }
-      .btn:active { transform: scale(0.98); }
-      .btn:disabled {
-        background: linear-gradient(135deg, #9ca3af 0%, #6b7280 100%);
-        box-shadow: none;
-        cursor: not-allowed;
-      }
-
-      .done-msg {
-        background: ${profile.key === 'her' ? '#fff1f7' : '#ecfdf5'};
-        border-radius: clamp(14px, 3.5vw, 18px);
-        padding: clamp(16px, 4vw, 24px);
-        margin-top: clamp(16px, 4vw, 24px);
-        display: none;
-      }
-      .done-msg.show { display: block; }
-      .done-msg p {
-        color: ${profile.key === 'her' ? '#9d174d' : '#065f46'};
-        font-weight: 600;
-        font-size: clamp(15px, 4vw, 17px);
-      }
-
-      /* iPad / 平板适配 */
-      @media (min-width: 768px) {
-        .card {
-          padding: 40px;
-        }
-      }
-
-      /* 横屏适配 */
-      @media (orientation: landscape) and (max-height: 500px) {
-        body {
-          justify-content: flex-start;
-          padding-top: calc(12px + var(--sat));
-        }
-        .card {
-          padding: 20px 28px;
-        }
-        .emoji {
-          width: 52px;
-          height: 52px;
-          font-size: 24px;
-          margin-bottom: 12px;
-        }
-        .subtitle {
-          margin-bottom: 16px;
-        }
-      }
-
-      /* 小屏手机适配 */
-      @media (max-width: 350px) {
-        .card {
-          padding: 20px;
-          border-radius: 20px;
-        }
-        .map-btn {
-          min-width: 100px;
-          padding: 10px;
-        }
-        .info-strip {
-          grid-template-columns: 1fr;
-        }
-      }
-    </style>
-  </head>
-  <body>
-    <div class="card">
-      <span class="emoji">🚘</span>
-      <h1>收到挪车请求</h1>
-      <p class="subtitle">${copy.ownerSubtitle}</p>
-      <div class="info-strip">
-        <div class="info-item">
-          <strong>${copy.ownerInfoPrimaryTitle}</strong>
-          <span>${copy.ownerInfoPrimaryBody}</span>
-        </div>
-        <div class="info-item">
-          <strong>${copy.ownerInfoSecondaryTitle}</strong>
-          <span>${copy.ownerInfoSecondaryBody}</span>
-        </div>
-      </div>
-
-      <div id="mapArea" class="map-section">
-        <p>如果请求方共享了位置，你可以直接打开地图查看对方大致所在位置。</p>
-        <div class="map-links">
-          <a id="amapLink" href="#" class="map-btn amap">高德地图</a>
-          <a id="appleLink" href="#" class="map-btn apple">Apple Maps</a>
-        </div>
-      </div>
-
-      <button id="confirmBtn" class="btn" onclick="confirmMove()">我已知晓，正在前往</button>
-
-      <div id="doneMsg" class="done-msg">
-        <p>已通知对方你正在赶来。</p>
-      </div>
-    </div>
-
-    <script>
-      let ownerLocation = null;
-      const activeProfile = '${profile.key}';
-
-      window.onload = async () => {
-        try {
-          const res = await fetch('/api/get-location?profile=' + encodeURIComponent(activeProfile));
-          if(res.ok) {
-            const data = await res.json();
-            if(data.amapUrl) {
-              document.getElementById('mapArea').classList.add('show');
-              document.getElementById('amapLink').href = data.amapUrl;
-              document.getElementById('appleLink').href = data.appleUrl;
-            }
-          }
-        } catch(e) {}
-      }
-
-      async function confirmMove() {
-        const btn = document.getElementById('confirmBtn');
-        btn.disabled = true;
-        btn.innerText = '正在获取位置...';
-
-        if ('geolocation' in navigator) {
-          navigator.geolocation.getCurrentPosition(
-            async (pos) => {
-              ownerLocation = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-              await doConfirm();
-            },
-            async () => {
-              ownerLocation = null;
-              await doConfirm();
-            },
-            { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-          );
-        } else {
-          ownerLocation = null;
-          await doConfirm();
-        }
-      }
-
-      async function doConfirm() {
-        const btn = document.getElementById('confirmBtn');
-        btn.innerText = '确认中...';
-
-        try {
-          await fetch('/api/owner-confirm?profile=' + encodeURIComponent(activeProfile), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ location: ownerLocation })
-          });
-
-          btn.innerText = '已确认';
-          btn.style.background = 'linear-gradient(135deg, #9ca3af 0%, #6b7280 100%)';
-          document.getElementById('doneMsg').classList.add('show');
-        } catch(e) {
-          btn.disabled = false;
-          btn.innerText = '我已知晓，正在前往';
-        }
-      }
-    </script>
-  </body>
-  </html>
-  `;
-  return new Response(html, { headers: { 'Content-Type': 'text/html;charset=UTF-8' } });
+function page(profile, view) {
+  const html = view === 'notice' ? "<!doctype html><html lang=\"zh-CN\" data-profile=\"@profile\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"@theme\"><meta name=\"referrer\" content=\"no-referrer\"><link rel=\"icon\" href=\"data:,\"><title>@noticeTitle · MoveCar</title><style>@palette:root{--out: cubic-bezier(.22,1,.36,1);--spring: cubic-bezier(.34,1.28,.64,1);--gap: clamp(16px,3.4vh,30px);color:var(--ink);background:var(--tint);font:16px/1.5 PingFang SC,Noto Sans CJK SC,Microsoft YaHei,sans-serif;-webkit-text-size-adjust:100%}*{box-sizing:border-box}[hidden]{display:none!important}body,h1,h2,p{margin:0}main{max-width:500px;min-height:100vh;min-height:100svh;margin:auto;background:#fff;overflow:hidden}header{padding:calc(var(--gap) + env(safe-area-inset-top)) 0 35px;text-align:center;background:linear-gradient(var(--sky),var(--horizon))}.row,.brand,.brand b,.brand span,.primary,a{display:flex;align-items:center;gap:8px}.row,.brand{justify-content:space-between}.brand{padding:0 6%;margin-bottom:var(--gap)}.brand b{font:italic 900 21px Arial,sans-serif;letter-spacing:-1px}.brand span{color:var(--muted);font-size:13px;gap:5px}h1{font-size:clamp(28px,8.4vw,35px);line-height:1.3;letter-spacing:.02em;outline:none}#car{display:block;width:100%;height:clamp(90px,21vh,201px);margin:4px 0 8px}article{position:relative;margin-top:-32px;padding:var(--gap) 6% max(24px,env(safe-area-inset-bottom));border-radius:30px 30px 0 0;background:#fff}h2,label{font-size:17px;font-weight:700}button,textarea,input,a{padding:0;margin:0;font:inherit;color:inherit;border:none;-webkit-tap-highlight-color:transparent}button,a,.location,input{cursor:pointer;touch-action:manipulation}button,a{transition:transform .24s var(--out),background-color .15s,color .15s}button:enabled:active,a:active{transform:scale(.97);transition-duration:70ms}:focus-visible{outline:3px solid var(--accent);outline-offset:3px}small,p{font-size:14px;color:var(--muted)}.location{margin:var(--gap) 0;gap:12px;min-height:52px}.location span{flex:1}.location small{display:block;margin-top:3px;font-size:13px;font-weight:400}input{appearance:none;-webkit-appearance:none;width:48px;height:29px;padding:3px;background:#7586a0;border-radius:20px;transition:background-color .18s}input:before{content:\"\";display:block;width:23px;height:23px;background:#fff;border-radius:50%;transition:transform .24s var(--spring)}input:checked{background:var(--accent)}input:checked:before{transform:translate(19px)}.primary,a{width:100%;min-height:56px;justify-content:center;background:linear-gradient(165deg,var(--bright),var(--deep));box-shadow:0 5px 10px var(--shadow);border-radius:16px;font-size:17px;font-weight:700;text-decoration:none;color:#fff}.primary:disabled{color:var(--muted);background:var(--tint);box-shadow:none;cursor:default}#error:not(:empty){margin-top:16px;color:#ad2133;text-align:center}.result{text-align:center}.result p{font-size:16px}.check{display:block;margin:4px auto 18px}.links{display:flex;gap:12px;margin-top:20px}.links a{flex:1;min-height:50px;font-size:16px}.links a+a{background:var(--ink);box-shadow:none}#mapHint,#doneMsg p{margin-top:8px}.result p a{margin-top:20px}@media(max-height:720px){:root{--gap: 16px }.brand{margin-bottom:12px}#car{height:17vh}}@media(max-height:610px){:root{--gap: 12px }#car{height:15vh}.brand{margin-bottom:8px}.primary{min-height:50px}}@media(min-width:760px),(min-width:560px)and (max-height:540px){body{display:grid;place-items:center;min-height:100vh;padding:32px}main{width:100%;max-width:960px;min-height:490px;display:grid;grid-template-columns:1fr 1fr;border-radius:34px;box-shadow:0 24px 70px #20396214}header{display:flex;flex-direction:column;justify-content:center;padding:32px 0 64px}.brand{margin-bottom:auto}h1{margin-top:32px}#car{margin:24px 0 auto;height:auto}article{align-self:center;margin:0;padding:clamp(24px,3.5vw,44px)}}@media(min-width:560px)and (max-height:540px){body{padding:12px max(16px,env(safe-area-inset-left),env(safe-area-inset-right))}main{min-height:0;grid-template-columns:1fr minmax(310px,1fr);border-radius:24px}.brand{flex-wrap:wrap;row-gap:8px}header{padding:16px 0}h1{margin-top:16px;font-size:28px}#car{height:auto;margin:12px 0 auto}article{padding:14px 18px}}@media(prefers-reduced-motion:no-preference){.result{animation:rise .26s var(--out)}.check path{stroke-dasharray:1;animation:draw .38s var(--out) both}#car.sent #beam{animation:light .56s ease-out}@keyframes rise{0%{opacity:.45;transform:translateY(7px)}}@keyframes draw{0%{stroke-dashoffset:1}}@keyframes light{0%,to{opacity:0}35%{opacity:1}}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}</style></head><body><main><header><div class=\"brand\"><b><svg aria-hidden=\"true\" viewBox=\"0 0 29 17\" width=\"29\"><path fill=\"var(--accent)\" d=\"M0 17 8 0h7L7 17zm10 0 8-17h7l-8 17zm10 0 6-13 3 13Z\"/></svg>MoveCar</b><span><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linejoin=\"round\"><path d=\"M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6\"/></svg>仅本次请求可见</span></div><h1 id=\"title\" aria-live=\"polite\" tabindex=\"-1\">@noticeTitle</h1>@car</header><article><section class=\"result\"><p>@notice</p></section><p id=\"error\" role=\"alert\"></p></article></main></body></html>"
+    : view === 'owner' ? "<!doctype html><html lang=\"zh-CN\" data-profile=\"@profile\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"@theme\"><meta name=\"referrer\" content=\"no-referrer\"><link rel=\"icon\" href=\"data:,\"><title>收到挪车请求 · MoveCar</title><style>@palette:root{--out: cubic-bezier(.22,1,.36,1);--spring: cubic-bezier(.34,1.28,.64,1);--gap: clamp(16px,3.4vh,30px);color:var(--ink);background:var(--tint);font:16px/1.5 PingFang SC,Noto Sans CJK SC,Microsoft YaHei,sans-serif;-webkit-text-size-adjust:100%}*{box-sizing:border-box}[hidden]{display:none!important}body,h1,h2,p{margin:0}main{max-width:500px;min-height:100vh;min-height:100svh;margin:auto;background:#fff;overflow:hidden}header{padding:calc(var(--gap) + env(safe-area-inset-top)) 0 35px;text-align:center;background:linear-gradient(var(--sky),var(--horizon))}.row,.brand,.brand b,.brand span,.primary,a{display:flex;align-items:center;gap:8px}.row,.brand{justify-content:space-between}.brand{padding:0 6%;margin-bottom:var(--gap)}.brand b{font:italic 900 21px Arial,sans-serif;letter-spacing:-1px}.brand span{color:var(--muted);font-size:13px;gap:5px}h1{font-size:clamp(28px,8.4vw,35px);line-height:1.3;letter-spacing:.02em;outline:none}#car{display:block;width:100%;height:clamp(90px,21vh,201px);margin:4px 0 8px}article{position:relative;margin-top:-32px;padding:var(--gap) 6% max(24px,env(safe-area-inset-bottom));border-radius:30px 30px 0 0;background:#fff}h2,label{font-size:17px;font-weight:700}button,textarea,input,a{padding:0;margin:0;font:inherit;color:inherit;border:none;-webkit-tap-highlight-color:transparent}button,a,.location,input{cursor:pointer;touch-action:manipulation}button,a{transition:transform .24s var(--out),background-color .15s,color .15s}button:enabled:active,a:active{transform:scale(.97);transition-duration:70ms}:focus-visible{outline:3px solid var(--accent);outline-offset:3px}small,p{font-size:14px;color:var(--muted)}.location{margin:var(--gap) 0;gap:12px;min-height:52px}.location span{flex:1}.location small{display:block;margin-top:3px;font-size:13px;font-weight:400}input{appearance:none;-webkit-appearance:none;width:48px;height:29px;padding:3px;background:#7586a0;border-radius:20px;transition:background-color .18s}input:before{content:\"\";display:block;width:23px;height:23px;background:#fff;border-radius:50%;transition:transform .24s var(--spring)}input:checked{background:var(--accent)}input:checked:before{transform:translate(19px)}.primary,a{width:100%;min-height:56px;justify-content:center;background:linear-gradient(165deg,var(--bright),var(--deep));box-shadow:0 5px 10px var(--shadow);border-radius:16px;font-size:17px;font-weight:700;text-decoration:none;color:#fff}.primary:disabled{color:var(--muted);background:var(--tint);box-shadow:none;cursor:default}#error:not(:empty){margin-top:16px;color:#ad2133;text-align:center}.result{text-align:center}.result p{font-size:16px}.check{display:block;margin:4px auto 18px}.links{display:flex;gap:12px;margin-top:20px}.links a{flex:1;min-height:50px;font-size:16px}.links a+a{background:var(--ink);box-shadow:none}#mapHint,#doneMsg p{margin-top:8px}.result p a{margin-top:20px}@media(max-height:720px){:root{--gap: 16px }.brand{margin-bottom:12px}#car{height:17vh}}@media(max-height:610px){:root{--gap: 12px }#car{height:15vh}.brand{margin-bottom:8px}.primary{min-height:50px}}@media(min-width:760px),(min-width:560px)and (max-height:540px){body{display:grid;place-items:center;min-height:100vh;padding:32px}main{width:100%;max-width:960px;min-height:490px;display:grid;grid-template-columns:1fr 1fr;border-radius:34px;box-shadow:0 24px 70px #20396214}header{display:flex;flex-direction:column;justify-content:center;padding:32px 0 64px}.brand{margin-bottom:auto}h1{margin-top:32px}#car{margin:24px 0 auto;height:auto}article{align-self:center;margin:0;padding:clamp(24px,3.5vw,44px)}}@media(min-width:560px)and (max-height:540px){body{padding:12px max(16px,env(safe-area-inset-left),env(safe-area-inset-right))}main{min-height:0;grid-template-columns:1fr minmax(310px,1fr);border-radius:24px}.brand{flex-wrap:wrap;row-gap:8px}header{padding:16px 0}h1{margin-top:16px;font-size:28px}#car{height:auto;margin:12px 0 auto}article{padding:14px 18px}}@media(prefers-reduced-motion:no-preference){.result{animation:rise .26s var(--out)}.check path{stroke-dasharray:1;animation:draw .38s var(--out) both}#car.sent #beam{animation:light .56s ease-out}@keyframes rise{0%{opacity:.45;transform:translateY(7px)}}@keyframes draw{0%{stroke-dashoffset:1}}@keyframes light{0%,to{opacity:0}35%{opacity:1}}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}</style></head><body><main><header><div class=\"brand\"><b><svg aria-hidden=\"true\" viewBox=\"0 0 29 17\" width=\"29\"><path fill=\"var(--accent)\" d=\"M0 17 8 0h7L7 17zm10 0 8-17h7l-8 17zm10 0 6-13 3 13Z\"/></svg>MoveCar</b><span><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linejoin=\"round\"><path d=\"M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6\"/></svg>仅本次请求可见</span></div><h1 id=\"title\" aria-live=\"polite\" tabindex=\"-1\">收到挪车请求</h1>@car</header><article><section id=\"mainView\"><h2>请求者的位置</h2>@map<label class=\"location row\"><svg width=\"24\" height=\"26\" viewBox=\"0 0 24 26\" stroke=\"var(--accent)\" stroke-width=\"2\" fill=\"none\" aria-hidden=\"true\"><path d=\"M21 11Q21 16 12 24 3 16 3 11a9 9 0 1 1 18 0Z\"/><circle cx=\"12\" cy=\"11\" r=\"3\"/></svg><span><strong id=\"locTitle\">共享我的位置</strong><small id=\"locStatus\" role=\"status\">仅在确认时分享一次</small></span><input type=\"checkbox\" id=\"locationToggle\" role=\"switch\" aria-labelledby=\"locTitle\" aria-describedby=\"locStatus\"></label><button class=\"primary\" id=\"confirmBtn\">我已知晓，正在前往</button></section><section id=\"doneMsg\" class=\"result\" hidden><svg class=\"check\" aria-hidden=\"true\" width=\"70\" height=\"70\" viewBox=\"0 0 52 52\"><circle cx=\"26\" cy=\"26\" r=\"26\" fill=\"var(--tint)\"/><path d=\"m14 26 8 8 16-17\" pathLength=\"1\" fill=\"none\" stroke=\"var(--accent)\" stroke-width=\"4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/></svg><h2>已告知对方你正在赶来</h2><p>请注意安全，停车后再操作手机。</p></section><p id=\"error\" role=\"alert\"></p><noscript>请开启 JavaScript 后重新打开本页。</noscript></article></main><script>(()=>{const o=t=>document.getElementById(t),g=o(\"title\"),p=o(\"error\"),y=o(\"mainView\");function s(t,n){t.textContent!==n&&(t.textContent=n)}function m(t,n){t.hidden===n&&(t.hidden=!n)}function T(t){g.textContent!==t&&(g.textContent=t,g.focus({preventScroll:!0}))}function x(t){return t&&Number.isFinite(t.lat)&&Math.abs(t.lat)<=90&&Number.isFinite(t.lng)&&Math.abs(t.lng)<=180}function B(t,n){const a=o(\"locationToggle\"),i=o(\"locStatus\"),d=i.textContent,e={point:null,pending:!1,reset:h};let r=0,u;function h(){r++,clearTimeout(u),a.checked=!1,e.point=null,e.pending=!1,s(i,d),t(e)}return a.checked=!1,a.addEventListener(\"change\",()=>{if(!a.checked){h();return}const U=++r;e.point=null,e.pending=!0,s(i,\"正在获取位置…\"),t(e);function f(c){U===r&&(r++,clearTimeout(u),e.point=c,e.pending=!1,a.checked=!!c,s(i,c?\"已获取位置，本次提交时会共享。\":\"未获取到位置。\"+n),t(e))}u=setTimeout(()=>f(null),8e3);try{navigator.geolocation.getCurrentPosition(({coords:c})=>{const b={lat:c.latitude,lng:c.longitude};f(x(b)?b:null)},()=>f(null),{timeout:8e3})}catch{f(null)}}),e}async function C(t,n,a=1e4,i=new AbortController){const d=setTimeout(()=>i.abort(),a);try{const e={signal:i.signal,mode:\"same-origin\",redirect:\"error\"};n&&(e.method=\"POST\",e.headers={\"Content-Type\":\"application/json\"},e.body=JSON.stringify(n));const r=await fetch(t,e),u=await r.json().catch(()=>null);return{response:r,data:u}}finally{clearTimeout(d)}}const l=o(\"confirmBtn\"),w=o(\"locationToggle\"),k=B(t=>{l.disabled=t.pending},\"仍可确认挪车。\");l.addEventListener(\"click\",async()=>{if(!l.disabled){l.disabled=!0,w.disabled=!0,s(l,\"正在确认…\"),s(p,\"\");try{const{response:t,data:n}=await C(\"/api/owner-confirm\"+location.search,{location:k.point});if(t.status===400||t.status===403||t.status===410){const a=t.status===410;m(y,!1),s(p,a?\"请打开最新的挪车通知。\":\"请从挪车通知打开确认页。\"),T(a?\"请求已过期\":\"确认链接无效\");return}if(!t.ok||n?.success!==!0)throw new Error;m(y,!1),k.reset(),m(o(\"doneMsg\"),!0),T(\"已确认挪车\")}catch{w.disabled=!1,l.disabled=!1,s(l,\"我已知晓，正在前往\"),s(p,\"暂时无法确认是否已送达，请再次点击确认。\")}}});})();</script></body></html>"
+    : "<!doctype html><html lang=\"zh-CN\" data-profile=\"@profile\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"@theme\"><meta name=\"referrer\" content=\"no-referrer\"><link rel=\"icon\" href=\"data:,\"><title>呼叫车主挪车 · MoveCar</title><style>@palette:root{--out: cubic-bezier(.22,1,.36,1);--spring: cubic-bezier(.34,1.28,.64,1);--gap: clamp(16px,3.4vh,30px);color:var(--ink);background:var(--tint);font:16px/1.5 PingFang SC,Noto Sans CJK SC,Microsoft YaHei,sans-serif;-webkit-text-size-adjust:100%}*{box-sizing:border-box}[hidden]{display:none!important}body,h1,h2,p{margin:0}main{max-width:500px;min-height:100vh;min-height:100svh;margin:auto;background:#fff;overflow:hidden}header{padding:calc(var(--gap) + env(safe-area-inset-top)) 0 35px;text-align:center;background:linear-gradient(var(--sky),var(--horizon))}.row,.brand,.brand b,.brand span,.primary,a{display:flex;align-items:center;gap:8px}.row,.brand{justify-content:space-between}.brand{padding:0 6%;margin-bottom:var(--gap)}.brand b{font:italic 900 21px Arial,sans-serif;letter-spacing:-1px}.brand span{color:var(--muted);font-size:13px;gap:5px}h1{font-size:clamp(28px,8.4vw,35px);line-height:1.3;letter-spacing:.02em;outline:none}#car{display:block;width:100%;height:clamp(90px,21vh,201px);margin:4px 0 8px}article{position:relative;margin-top:-32px;padding:var(--gap) 6% max(24px,env(safe-area-inset-bottom));border-radius:30px 30px 0 0;background:#fff}h2,label{font-size:17px;font-weight:700}button,textarea,input,a{padding:0;margin:0;font:inherit;color:inherit;border:none;-webkit-tap-highlight-color:transparent}button,a,.location,input{cursor:pointer;touch-action:manipulation}button,a{transition:transform .24s var(--out),background-color .15s,color .15s}button:enabled:active,a:active{transform:scale(.97);transition-duration:70ms}:focus-visible{outline:3px solid var(--accent);outline-offset:3px}small,p{font-size:14px;color:var(--muted)}.location{margin:var(--gap) 0;gap:12px;min-height:52px}.location span{flex:1}.location small{display:block;margin-top:3px;font-size:13px;font-weight:400}input{appearance:none;-webkit-appearance:none;width:48px;height:29px;padding:3px;background:#7586a0;border-radius:20px;transition:background-color .18s}input:before{content:\"\";display:block;width:23px;height:23px;background:#fff;border-radius:50%;transition:transform .24s var(--spring)}input:checked{background:var(--accent)}input:checked:before{transform:translate(19px)}.primary,a{width:100%;min-height:56px;justify-content:center;background:linear-gradient(165deg,var(--bright),var(--deep));box-shadow:0 5px 10px var(--shadow);border-radius:16px;font-size:17px;font-weight:700;text-decoration:none;color:#fff}.primary:disabled{color:var(--muted);background:var(--tint);box-shadow:none;cursor:default}#error:not(:empty){margin-top:16px;color:#ad2133;text-align:center}.result{text-align:center}.result p{font-size:16px}.check{display:block;margin:4px auto 18px}.links{display:flex;gap:12px;margin-top:20px}.links a{flex:1;min-height:50px;font-size:16px}.links a+a{background:var(--ink);box-shadow:none}#mapHint,#doneMsg p{margin-top:8px}.result p a{margin-top:20px}@media(max-height:720px){:root{--gap: 16px }.brand{margin-bottom:12px}#car{height:17vh}}@media(max-height:610px){:root{--gap: 12px }#car{height:15vh}.brand{margin-bottom:8px}.primary{min-height:50px}}@media(min-width:760px),(min-width:560px)and (max-height:540px){body{display:grid;place-items:center;min-height:100vh;padding:32px}main{width:100%;max-width:960px;min-height:490px;display:grid;grid-template-columns:1fr 1fr;border-radius:34px;box-shadow:0 24px 70px #20396214}header{display:flex;flex-direction:column;justify-content:center;padding:32px 0 64px}.brand{margin-bottom:auto}h1{margin-top:32px}#car{margin:24px 0 auto;height:auto}article{align-self:center;margin:0;padding:clamp(24px,3.5vw,44px)}}@media(min-width:560px)and (max-height:540px){body{padding:12px max(16px,env(safe-area-inset-left),env(safe-area-inset-right))}main{min-height:0;grid-template-columns:1fr minmax(310px,1fr);border-radius:24px}.brand{flex-wrap:wrap;row-gap:8px}header{padding:16px 0}h1{margin-top:16px;font-size:28px}#car{height:auto;margin:12px 0 auto}article{padding:14px 18px}}@media(prefers-reduced-motion:no-preference){.result{animation:rise .26s var(--out)}.check path{stroke-dasharray:1;animation:draw .38s var(--out) both}#car.sent #beam{animation:light .56s ease-out}@keyframes rise{0%{opacity:.45;transform:translateY(7px)}}@keyframes draw{0%{stroke-dashoffset:1}}@keyframes light{0%,to{opacity:0}35%{opacity:1}}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:14px 0 12px}.chips button{color:var(--accent);background:var(--tint);border-radius:12px;font-weight:600;font-size:clamp(13px,3.6vw,15px);min-height:44px}.chips [aria-pressed=true]{background:var(--accent);color:#fff}textarea{width:100%;display:block;resize:vertical;border:1px solid var(--line);border-radius:16px;background:var(--field);height:clamp(74px,13vh,115px);padding:13px}textarea::placeholder{color:var(--muted)}#clock{position:relative;display:grid;place-content:center;width:172px;aspect-ratio:1;margin:16px auto;color:var(--accent)}#clock svg{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%}#digits{font:700 38px/1.2 Arial,sans-serif;font-variant-numeric:tabular-nums;overflow:hidden}#digits span{display:inline-block;animation:digit .22s var(--out)}@keyframes digit{0%{opacity:.4;transform:translateY(-.25em)}}#meter{transition:stroke-dashoffset .5s var(--out)}#clockLabel{font-size:12px;margin-top:3px}#note{white-space:pre-wrap;overflow-wrap:anywhere;margin:20px 0 0;padding:14px;text-align:left;border-radius:15px;background:var(--field)}#actionCard{margin-top:var(--gap)}#phoneBtn{margin-top:12px;background:var(--ink);box-shadow:none}@media(max-height:720px){.chips{margin:10px 0}textarea{height:76px}#clock{width:144px}}@media(max-height:610px){textarea{height:66px;padding:8px}#clock{width:130px;margin:8px auto}}@media(pointer:coarse){textarea{resize:none}}@media(min-width:560px)and (max-width:920px){.chips button{font-size:13px}}</style></head><body><main><header><div class=\"brand\"><b><svg aria-hidden=\"true\" viewBox=\"0 0 29 17\" width=\"29\"><path fill=\"var(--accent)\" d=\"M0 17 8 0h7L7 17zm10 0 8-17h7l-8 17zm10 0 6-13 3 13Z\"/></svg>MoveCar</b><span><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linejoin=\"round\"><path d=\"M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6\"/></svg>无需提供手机号</span></div><h1 id=\"title\" aria-live=\"polite\" tabindex=\"-1\">呼叫车主挪车</h1>@car</header><article><section id=\"mainView\"><div class=\"row\"><label for=\"msgInput\">给车主留言</label><small>选填</small></div><div class=\"chips\" id=\"chips\" role=\"group\" aria-label=\"快捷留言\"><button aria-pressed=\"false\" data-text=\"您好，您的车挡住我了，麻烦挪一下。\">挡住通道</button><button aria-pressed=\"false\" data-text=\"我就在车旁，麻烦尽快处理，谢谢。\">我在现场</button><button aria-pressed=\"false\" data-text=\"电话暂时联系不上，看到后请过来挪一下车。\">联系不上</button><button aria-pressed=\"false\" data-text=\"您好，这里暂时不能停车，麻烦挪一下。\">临停提醒</button></div><textarea id=\"msgInput\" maxlength=\"140\" rows=\"3\" placeholder=\"可以补充车位号或附近的地标\"></textarea><label class=\"location row\"><svg width=\"24\" height=\"26\" viewBox=\"0 0 24 26\" stroke=\"var(--accent)\" stroke-width=\"2\" fill=\"none\" aria-hidden=\"true\"><path d=\"M21 11Q21 16 12 24 3 16 3 11a9 9 0 1 1 18 0Z\"/><circle cx=\"12\" cy=\"11\" r=\"3\"/></svg><span><strong id=\"locTitle\">共享我的位置</strong><small id=\"locStatus\" role=\"status\">共享即发，否则延迟 30 秒</small></span><input type=\"checkbox\" id=\"locationToggle\" role=\"switch\" aria-labelledby=\"locTitle\" aria-describedby=\"locStatus\"></label><button class=\"primary\" id=\"notifyBtn\"><svg width=\"21\" height=\"21\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M5 11a7 7 0 1 1 14 0q0 4 2 6H3q2-2 2-6Zm5 9q2 2 4 0M12 2v2\"/></svg><span id=\"verb\">通知车主</span></button></section><section id=\"successView\" class=\"result\" hidden><p id=\"waitingText\" role=\"status\"></p><div id=\"clock\" role=\"timer\" aria-labelledby=\"clockLabel\"><svg viewBox=\"0 0 120 120\" fill=\"none\" aria-hidden=\"true\"><circle cx=\"60\" cy=\"60\" r=\"55\" stroke=\"currentColor\" stroke-opacity=\".24\" stroke-dasharray=\"1 5\"/><circle cx=\"60\" cy=\"60\" r=\"48\" stroke=\"var(--tint)\" stroke-width=\"4\"/><circle id=\"meter\" cx=\"60\" cy=\"60\" r=\"48\" pathLength=\"100\" stroke=\"currentColor\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-dasharray=\"100\" transform=\"rotate(-90 60 60)\"/></svg><div id=\"digits\"></div><small id=\"clockLabel\"></small></div><blockquote id=\"note\" hidden></blockquote><div id=\"actionCard\" hidden><button class=\"primary\" id=\"retryBtn\" disabled>再次通知车主</button><a id=\"phoneBtn\" class=\"primary\" hidden>直接拨打电话</a></div></section><section id=\"ownerFeedback\" class=\"result\" hidden><svg class=\"check\" aria-hidden=\"true\" width=\"70\" height=\"70\" viewBox=\"0 0 52 52\"><circle cx=\"26\" cy=\"26\" r=\"26\" fill=\"var(--tint)\"/><path d=\"m14 26 8 8 16-17\" pathLength=\"1\" fill=\"none\" stroke=\"var(--accent)\" stroke-width=\"4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/></svg><p id=\"feedbackText\"></p><div id=\"ownerMapLinks\" class=\"links\" hidden><a id=\"ownerAmapLink\" rel=\"noreferrer\">高德地图</a><a id=\"ownerAppleLink\" rel=\"noreferrer\">Apple 地图</a></div></section><p id=\"error\" role=\"alert\"></p><noscript>请开启 JavaScript 后重新打开本页。</noscript></article></main><script>(()=>{const r=e=>document.getElementById(e),U=r(\"title\"),m=r(\"error\"),V=r(\"mainView\"),re=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;function f(e,t){e.textContent!==t&&(e.textContent=t)}function u(e,t){e.hidden===t&&(e.hidden=!t)}function x(e){U.textContent!==e&&(U.textContent=e,U.focus({preventScroll:!0}))}function Z(e){return e&&Number.isFinite(e.lat)&&Math.abs(e.lat)<=90&&Number.isFinite(e.lng)&&Math.abs(e.lng)<=180}function ae(e,t,s,n){const a=Z(n)&&typeof n.amapUrl==\"string\"&&n.amapUrl.startsWith(\"https://uri.amap.com/\")&&typeof n.appleUrl==\"string\"&&n.appleUrl.startsWith(\"https://maps.apple.com/\");return a&&(t.href=n.amapUrl,s.href=n.appleUrl),u(e,!!a),!!a}function le(e,t){const s=r(\"locationToggle\"),n=r(\"locStatus\"),a=n.textContent,o={point:null,pending:!1,reset:d};let c=0,l;function d(){c++,clearTimeout(l),s.checked=!1,o.point=null,o.pending=!1,f(n,a),e(o)}return s.checked=!1,s.addEventListener(\"change\",()=>{if(!s.checked){d();return}const y=++c;o.point=null,o.pending=!0,f(n,\"正在获取位置…\"),e(o);function S(w){y===c&&(c++,clearTimeout(l),o.point=w,o.pending=!1,s.checked=!!w,f(n,w?\"已获取位置，本次提交时会共享。\":\"未获取到位置。\"+t),e(o))}l=setTimeout(()=>S(null),8e3);try{navigator.geolocation.getCurrentPosition(({coords:w})=>{const G={lat:w.latitude,lng:w.longitude};S(Z(G)?G:null)},()=>S(null),{timeout:8e3})}catch{S(null)}}),o}async function j(e,t,s=1e4,n=new AbortController){const a=setTimeout(()=>n.abort(),s);try{const o={signal:n.signal,mode:\"same-origin\",redirect:\"error\"};t&&(o.method=\"POST\",o.headers={\"Content-Type\":\"application/json\"},o.body=JSON.stringify(t));const c=await fetch(e,o),l=await c.json().catch(()=>null);return{response:c,data:l}}finally{clearTimeout(a)}}const _=document.documentElement.dataset.profile,M=\"movecar:\"+_,ee=U.textContent,h=r(\"msgInput\"),N=r(\"notifyBtn\"),R=r(\"retryBtn\"),b=r(\"phoneBtn\"),q=r(\"successView\"),F=r(\"waitingText\"),L=r(\"actionCard\"),te=r(\"clock\"),Q=r(\"digits\"),X=r(\"meter\"),ce=r(\"clockLabel\"),ne=r(\"car\"),g=le(E,\"仍可发送通知，将延迟 30 秒。\");let D=h.value,k,i,T,P,p;function O(e){k!==e&&(k?.setAttribute(\"aria-pressed\",\"false\"),e?.setAttribute(\"aria-pressed\",\"true\"),k=e)}r(\"chips\").addEventListener(\"click\",e=>{const t=e.target.closest(\"button\");t&&(k===t?(h.value=D,O()):(k||(D=h.value),h.value=t.dataset.text,O(t)))});h.addEventListener(\"input\",()=>{D=h.value,O()});function E(e){const t=e.pending||!!(i&&i.phase!==\"draft\");N.disabled!==t&&(N.disabled=t),f(r(\"verb\"),e.point?\"立即通知车主\":\"通知车主\")}function fe(){if(crypto.randomUUID)return crypto.randomUUID();const e=crypto.getRandomValues(new Uint8Array(16));e[6]=e[6]&15|64,e[8]=e[8]&63|128;const t=Array.from(e,s=>s.toString(16).padStart(2,\"0\")).join(\"\");return[t.slice(0,8),t.slice(8,12),t.slice(12,16),t.slice(16,20),t.slice(20)].join(\"-\")}function J(e,t){return\"/api/\"+e+\"?id=\"+t+\"&profile=\"+_}function B(e){try{if(e===void 0)return JSON.parse(sessionStorage.getItem(M));e===null?sessionStorage.removeItem(M):sessionStorage.setItem(M,JSON.stringify(e))}catch{}}function ie(e){return{id:e,phase:\"draft\",cooldownUntil:0,posting:!1,server:null}}function se(e){u(V,!1),u(q,!0),f(r(\"note\"),e),u(r(\"note\"),!!e)}function Y(e,t,s){if(u(te,e>0),e<=0)return;const n=Math.ceil(e/1e3),a=Math.floor(n/60)+\":\"+String(n%60).padStart(2,\"0\");for(let c=0;c<a.length;c++){const l=Q.children[c];if(l?.textContent===a[c])continue;const d=document.createElement(\"span\");d.textContent=a[c],l?l.replaceWith(d):Q.append(d)}const o=String(Math.max(0,Math.round((1-e/t)*100)));X.style.strokeDashoffset!==o&&(X.style.strokeDashoffset=o),f(ce,s)}function W(e,t=performance.now()){return e.now+t-e.seen}function ue(e){return Math.max(e.server.notifiedAt+18e4,e.server.lastReminderAt+6e4,e.cooldownUntil)}function v(){if(i?.phase===\"sending\"){const y=i.sendAt-performance.now();x(y>0?\"通知即将发出\":\"正在发送通知\"),f(F,y>0?\"未共享位置，请保持页面打开。\":\"正在发送给车主，请稍候。\"),Y(y,3e4,\"距离发送\"),u(L,!1);return}if(i?.phase!==\"waiting\")return;if(x(\"等待车主确认\"),!i.server){u(te,!1),u(L,!1),f(F,\"正在查看这条通知的最新状态。\");return}const e=i.server,t=W(e),s=t-e.notifiedAt,n=ue(i)-t,a=!i.interrupted&&performance.now()<i.deadline,o=a&&s>=3e5?e.phone:\"\",c=a&&!i.posting&&n<=0;let l;i.posting?l=\"正在再次提醒车主…\":a?o?l=\"车主暂未回应，可以电话联系。\":c?l=\"车主暂未回应，可以再次提醒。\":e.lastReminderAt>e.notifiedAt?l=\"已再次提醒车主，请稍候。\":i.cooldownUntil>t?l=\"提醒间隔未到，倒计时结束后可再次提醒。\":s>=6e4?l=\"车主暂未回应，请稍候。\":l=\"通知已发出，请等待车主确认。\":l=\"正在核对车主的确认状态。\",f(F,l);const d=i.cooldownUntil>t||e.lastReminderAt>e.notifiedAt;Y(n,d?6e4:18e4,\"后可再次提醒\"),R.disabled===c&&(R.disabled=!c),o&&b.getAttribute(\"href\")!==\"tel:\"+o&&(b.href=\"tel:\"+o),o||b.removeAttribute(\"href\"),u(b,!!o),u(L,!0)}function $(){clearInterval(T),v(),document.hidden||(T=setInterval(v,1e3))}function H(){clearTimeout(P),p?.abort(),p=null}function C(e=3e3){clearTimeout(P),!(document.hidden||i?.phase!==\"waiting\"||i.posting||p)&&(P=setTimeout(pe,e))}function oe(){clearInterval(T),H(),B(null),i=null,b.removeAttribute(\"href\"),u(q,!1),u(L,!1)}function K(e){oe(),ne.classList.remove(\"sent\"),g.reset(),u(V,!0),f(m,e),x(ee)}function z(){K(\"这条挪车请求已过期。仍需挪车时，可重新发出通知。\")}function de(e){oe();const t=ae(r(\"ownerMapLinks\"),r(\"ownerAmapLink\"),r(\"ownerAppleLink\"),e);f(r(\"feedbackText\"),t?\"车主正在赶来，已与你共享位置。\":\"车主正在赶来，未共享位置。\"),f(m,\"\"),u(r(\"ownerFeedback\"),!0),x(\"车主已确认\")}function I(e,t,s){if(t?.id!==e.id||t.status!==\"waiting\"&&t.status!==\"confirmed\"||!Number.isFinite(t.notifiedAt)||!Number.isFinite(t.lastReminderAt)||!Number.isFinite(t.serverNow)||!Number.isFinite(t.expiresAt)||t.expiresAt<=t.notifiedAt||t.notifiedAt>t.lastReminderAt||t.lastReminderAt>t.serverNow)throw new Error;const n=!e.server;if(n&&ne.classList.add(\"sent\"),t.status===\"confirmed\"){de(t.ownerLocation);return}const a=e.server,o=performance.now(),c=typeof t.phone==\"string\"?t.phone.replace(/[\\s().-]/g,\"\"):\"\",l=/^\\+?\\d+$/.test(c)?c:\"\";if(e.server={notifiedAt:a?.notifiedAt??t.notifiedAt,lastReminderAt:Math.max(a?.lastReminderAt??0,t.lastReminderAt),now:Math.max(a?W(a,o):0,t.serverNow),seen:o,phone:l||!s&&a?.phone||\"\"},e.phase=\"waiting\",(n||e.interrupted)&&f(m,\"\"),e.interrupted=!1,n){const d=t.expiresAt-t.serverNow;e.deadline=o+d,B({id:e.id,expires:Date.now()+d})}v()}async function pe(){const e=i,t=new AbortController;p=t;try{const{response:s,data:n}=await j(J(\"check-status\",e.id),null,1e4,t);if(p!==t||i!==e)return;if(s.status===410){if(performance.now()<e.deadline)throw new Error;z()}else if(s.status===400||s.status===403)K(\"请求链接无效。请重新发出通知。\");else if(s.ok)I(e,n,!0);else throw new Error}catch{p===t&&i===e&&(e.interrupted=!0,f(m,\"暂时无法获取通知状态，正在重试。\"),v())}finally{p===t&&(p=null,C())}}N.addEventListener(\"click\",async()=>{if(N.disabled)return;i??(i=ie(fe()));const e=i,t=h.value.trim(),s=g.point;e.phase=\"sending\",e.firstMessage??(e.firstMessage=t),e.sendAt=performance.now()+(s?0:3e4),E(g),f(m,\"\"),se(e.firstMessage===t?t:\"\"),$();try{const{response:n,data:a}=await j(J(\"notify\",e.id),{message:t,location:s},5e4);if(i!==e)return;if(n.status===410)z();else if(n.status===400||n.status===403)K(\"请求无效。请重新发出通知。\");else{if(!n.ok||a?.success!==!0)throw new Error;I(e,a,!1),i===e&&(g.reset(),C())}}catch{if(i!==e)return;clearInterval(T),e.phase=\"draft\",u(q,!1),u(V,!0),E(g),f(m,\"暂时无法确认通知是否发出，请重试。\"),x(ee)}});R.addEventListener(\"click\",async()=>{if(R.disabled)return;const e=i;e.posting=!0,H(),f(m,\"\"),v();try{const{response:t,data:s}=await j(J(\"notify\",e.id),{isRetry:!0});if(i!==e)return;if(t.status===410){if(performance.now()<e.deadline){e.interrupted=!0;return}z()}else if(t.status===409)I(e,s,!1);else if(t.status===429){const n=Number(t.headers.get(\"Retry-After\"));e.cooldownUntil=W(e.server)+(n>0?n*1e3:3e3)}else{if(!t.ok||s?.success!==!0)throw new Error;I(e,s,!1)}}catch{i===e&&f(m,\"暂时无法确认提醒是否发出，请稍后重试。\")}finally{i===e&&(e.posting=!1,v(),C(0))}});document.addEventListener(\"visibilitychange\",()=>{document.hidden?(clearInterval(T),H()):(i?.phase===\"sending\"||i?.phase===\"waiting\")&&($(),C(0))});const A=B();re.test(A?.id||\"\")&&Number.isFinite(A.expires)?(i=ie(A.id.toLowerCase()),i.phase=\"waiting\",i.deadline=performance.now()+A.expires-Date.now(),E(g),se(\"\"),$(),C(0)):A&&B(null);})();</script></body></html>"
+  return renderPage(html, profile)
 }

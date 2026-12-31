@@ -1,0 +1,16 @@
+{
+  "name": "movecar",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/build.mjs --check",
+    "test": "npm run check && node --test .agents/skills/verify-movecar/scripts/requests.cjs",
+    "verify": "node .agents/skills/verify-movecar/scripts/verify.cjs dual",
+    "benchmark": "node scripts/benchmark.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261217.1",
+    "playwright": "1.62.1"
+  }
+}
