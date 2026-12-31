@@ -15,7 +15,7 @@ description: "用 Playwright 操作 MoveCar 挪车通知的移动网页，验证
 .agents/skills/verify-movecar/scripts/verify.cjs trip him
 ```
 
-每个场景都从当前检出的脚本启动 Miniflare，使用独占的回环端口、空的临时 `MOVE_CAR_STATUS` 和独立浏览器上下文。无需部署、真实凭据、迁移或种子数据。看到 `READY` 后脚本自动操作。不要接管开发服务或打开静态的 `preview-*.html`。
+每个场景都从当前检出的部署文件启动 Miniflare，使用独占的回环端口、临时 `MOVE_CAR_STATUS` 和独立浏览器上下文。双人版中 `him` 用模拟 Worker 设置，`her` 用临时 KV 键。脚本自行准备测试值。看到 `READY` 后脚本自动操作。不要接管开发服务或打开静态的 `preview-*.html`。
 
 ## Doctor
 
@@ -23,32 +23,32 @@ description: "用 Playwright 操作 MoveCar 挪车通知的移动网页，验证
 .agents/skills/verify-movecar/scripts/verify.cjs doctor
 ```
 
-该命令对三个 Worker 分别进行只读检查。每条流程开头也会在自己的实例上执行同一检查。要求首页有正确的标题、主题和“继续”按钮，状态为未发送的 `waiting`，位置接口返回 404 和 `No location`，没有推送。异常时先运行 doctor，排除启动问题后用新实例重试。
+该命令对三个 Worker 分别进行只读检查。每条流程开头也会在自己的实例上执行同一检查。双人版要求首页有正确标题、主题及银灰色理想 i6 插图，“通知车主”按钮可见、位置开关关闭、有 30 秒延迟说明，HTML 无测试号码。未带编号时状态接口返回空的 `waiting`，位置接口返回 404 和 `No location`，没有推送。异常时先运行 doctor，排除启动问题后用新实例重试。
 
-本云环境已有 Node.js 24、Playwright、Chromium 和相邻的 `../.movecar-local/node_modules`。其他机器如缺依赖，可在仓库根目录用以下命令隔离安装。已有可用的 Chrome 或 Chromium 时可将 `CHROMIUM_PATH` 指向它，省去浏览器下载。
+使用 Node.js 24。在仓库根目录执行 `npm ci` 安装锁定版本的工具。已有 Chromium 时可将 `CHROMIUM_PATH` 指向它，其他机器可用 `npx playwright install chromium` 安装。改动 `src/` 后运行以下命令。
 
 ```bash
-deps="$PWD/tmp/verify-movecar/deps"
-npm install --prefix "$deps" --no-save --package-lock=false miniflare@5.20261217.1 playwright@1.62.1
-export NODE_PATH="$deps/node_modules${NODE_PATH:+:$NODE_PATH}"
-"$deps/node_modules/.bin/playwright" install chromium
+npm run build
+npm test
 ```
+
+`npm test` 检查生成物一致性，覆盖推送失败、同编号并发、位置隔离、令牌、过期、配置优先级和回执冲突。双人版完整手机流程用 `npm run verify`。
 
 ## Drive
 
 | 命令 | 验证范围 |
 |---|---|
-| `.agents/skills/verify-movecar/scripts/verify.cjs trip all` | [留言、推送、双向位置与回执](features/trip.md) |
-| `.agents/skills/verify-movecar/scripts/verify.cjs delay all` | [双方拒绝定位，真实等待 30 秒](features/delay.md) |
-| `.agents/skills/verify-movecar/scripts/verify.cjs reminders all` | [提醒、重试冷却和电话入口，真实等待 5 分钟](features/reminders.md) |
+| `.agents/skills/verify-movecar/scripts/verify.cjs trip dual` | [留言、推送、双向位置、刷新和断线恢复](features/trip.md) |
+| `.agents/skills/verify-movecar/scripts/verify.cjs delay dual` | [双方拒绝定位，真实等待 30 秒](features/delay.md) |
+| `.agents/skills/verify-movecar/scripts/verify.cjs reminders dual` | [提醒、重试冷却和电话入口，真实等待 5 分钟](features/reminders.md) |
 | `.agents/skills/verify-movecar/scripts/verify.cjs switch` | [切换车主及两份请求的隔离](features/switch.md) |
-| `.agents/skills/verify-movecar/scripts/verify.cjs all` | 依次运行上述四组，组内并行，共 13 条路径 |
+| `npm run verify` 或 `.agents/skills/verify-movecar/scripts/verify.cjs dual` | 双人版四组流程，两个车主并行，共 7 条路径 |
 
-前三条可将末尾的 `all` 换为 `him`、`her`、`blue` 或 `pink`。省略时只跑 `him`。完整运行需给进程留出至少六分钟。用 `--help` 查看参数。
+前三条可将末尾的 `dual` 换为 `him` 或 `her`。省略时只跑 `him`。原单人版仍可用 `blue` 或 `pink` 运行旧流程。`all` 一并检查单人版，共 13 条路径。完整运行需给进程留出至少六分钟。用 `--help` 查看参数。
 
 ## Evidence
 
-从本次输出的 `Evidence` 读取绝对路径。每次运行在 `tmp/verify-movecar/` 下新建目录。每个场景保存操作前后的 PNG、同名 `.aria.txt` 和 `report.json`。报告含命令、源文件 SHA-256、端口、浏览器版本、动作、响应、推送与状态回读。涉及多个版本时分别报告结果。
+从本次输出的 `Evidence` 读取绝对路径。每次运行在 `tmp/verify-movecar/` 下新建目录。每个场景保存操作前后的 PNG、同名 `.aria.txt` 和 `report.json`。报告含命令、部署文件 SHA-256、设置来源的键名、端口、浏览器版本、动作、响应、推送与状态回读。车主回调中的令牌已遮盖。涉及多个版本时分别报告结果。
 
 核对截图、动作顺序、Bark 目标与回调、另一方页面和状态接口。检查 `errors`、`warnings`、`result` 和进程退出码。即使显示 `PASS`，也要说明 `WARN` 记录的页面矛盾。缺失或失败的路径不能由其他入口代替。
 

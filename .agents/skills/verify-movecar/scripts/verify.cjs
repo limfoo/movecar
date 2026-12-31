@@ -14,20 +14,30 @@ const variants = {
   blue: { file: 'movecar.js',      phone: '+12025550103', color: '#121a2f' },
   pink: { file: 'movecar-pink.js', phone: '+12025550104', color: '#b83280' },
 }
+const dualProfiles = ['him', 'her']
+const groups = { dual: dualProfiles, all: Object.keys(variants) }
 const flows = ['trip', 'delay', 'reminders']
-const usage = 'verify.cjs doctor | (trip|delay|reminders) [him|her|blue|pink|all] | switch | all'
-const query = id => ['him', 'her'].includes(id) ? '?profile=' + id : ''
+const usage = 'verify.cjs doctor | (trip|delay|reminders) [him|her|blue|pink|dual|all] | switch | dual | all'
+const query = id => dualProfiles.includes(id) ? '?profile=' + id : ''
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 const bark = 'https://bark.invalid/'
 const blank = { status: 'waiting', ownerLocation: null, notifiedAt: null, lastReminderAt: null }
 
 function launch(file, source, id, key, report) {
   const { Miniflare, convertV4MiniflareOptions, Response } = require(resolve('miniflare'))
-  const bindings = query(id) ? {
+  const config = query(id) ? {
     ADMIN_SWITCH_KEY: key,
     BARK_URL_HIM: bark + 'him', PHONE_NUMBER_HIM: variants.him.phone,
     BARK_URL_HER: bark + 'her', PHONE_NUMBER_HER: variants.her.phone,
   } : { BARK_URL: bark + id, PHONE_NUMBER: variants[id].phone }
-  return new Miniflare(convertV4MiniflareOptions({
+  const bindings = {}
+  const settings = {}
+  for (const [name, value] of Object.entries(config)) {
+    const source = name.endsWith('_HER') ? settings : bindings
+    source[name] = value
+  }
+  report.config = { worker: Object.keys(bindings), kv: Object.keys(settings) }
+  const worker = new Miniflare(convertV4MiniflareOptions({
     host: '127.0.0.1', port: 0, cf: false, logRequests: false, modules: false,
     script: source, scriptPath: file, compatibilityDate: '2026-03-17',
     kvNamespaces: ['MOVE_CAR_STATUS'], kvPersist: false, bindings,
@@ -42,6 +52,7 @@ function launch(file, source, id, key, report) {
       return Response.json({ code: 200 })
     }
   }))
+  return { worker, settings }
 }
 
 async function snapshot(page, dir, label) {
@@ -64,12 +75,24 @@ async function checkMap(page, forOwner, coords) {
   }
 }
 
+async function checkCar(page) {
+  const car = page.getByRole('img', { name: '银灰色理想 i6', exact: true })
+  await car.waitFor({ state: 'visible' })
+  await car.evaluate(async node => {
+    const image = node.matches('img') ? node : node.querySelector('image')
+    await image.decode()
+    const rect = image.getBoundingClientRect()
+    if (rect.width < 200 || rect.height < 80) throw new Error('Car image too small on mobile')
+  })
+}
+
 async function journey(browser, dir, flow, id, report) {
+  const dual = dualProfiles.includes(id)
   const file = path.join(repo, variants[id].file)
   const source = fs.readFileSync(file, 'utf8')
   report.sha256 = createHash('sha256').update(source).digest('hex')
   const key = randomUUID()
-  const worker = launch(file, source, id, key, report)
+  const { worker, settings } = launch(file, source, id, key, report)
   const { pushes, errors } = report
   const record = (action, data) => report.events.push({ at: Date.now(), action, data })
   const denied = flow === 'delay'
@@ -87,7 +110,16 @@ async function journey(browser, dir, flow, id, report) {
     return data
   }
 
-  const status = who => read('/api/check-status' + query(who))
+  const requests = new Map()
+  async function status(who) {
+    const id = requests.get(who)
+    const data = await read('/api/check-status' + query(who) + (id ? '&id=' + id : ''))
+    if (!id) return data
+    assert.equal(data.id, id)
+    const { serverNow, ...state } = data
+    assert.ok(Number.isFinite(serverNow))
+    return state
+  }
   async function switchTo(who) {
     const result = await read('/admin/switch' + query(who) + '&key=' + key)
     assert.equal(result.activeProfile, who)
@@ -112,17 +144,28 @@ async function journey(browser, dir, flow, id, report) {
     return context.newPage()
   }
 
-  async function post(page, selector, route) {
+  async function post(page, selector, route, who) {
     record('click ' + selector, route)
+    const responseMatch = dual ? r => new URL(r.url()).pathname === route : origin + route
     const [r] = await Promise.all([
-      page.waitForResponse(origin + route, { timeout: denied ? 45000 : 12000 }),
+      page.waitForResponse(responseMatch, { timeout: denied ? 48000 : 16000 }),
       page.locator(selector).click(),
     ])
+    if (dual) {
+      const url = new URL(r.url())
+      assert.equal(url.origin, origin)
+      assert.equal(url.searchParams.get('profile'), who)
+      const id = url.searchParams.get('id')
+      assert.match(id, uuid)
+      if (selector === '#notifyBtn') requests.set(who, id)
+      assert.equal(id, requests.get(who))
+    }
     assert.equal(r.request().method(), 'POST')
     assert.equal(r.status(), 200)
     const result = await r.json()
     record(route, { status: r.status(), result })
     assert.equal(result.success, true)
+    if (dual && route === '/api/notify') assert.equal(result.id, requests.get(who))
   }
 
   async function home(who, coords) {
@@ -132,7 +175,15 @@ async function journey(browser, dir, flow, id, report) {
     assert.match(r.headers()['content-type'], /text\/html/)
     await page.getByRole('heading', { name: '呼叫车主挪车' }).waitFor()
     assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), variants[who].color)
-    await page.getByRole('button', { name: '继续' }).waitFor()
+    if (dual) {
+      await checkCar(page)
+      await page.getByRole('button', { name: '通知车主', exact: true }).waitFor()
+      assert.equal(await page.getByRole('switch').isChecked(), false)
+      assert.match(await page.locator('#locStatus').textContent(), /30 秒/)
+      assert.ok(!(await r.text()).includes(variants[who].phone))
+    } else {
+      await page.getByRole('button', { name: '继续' }).waitFor()
+    }
     return page
   }
 
@@ -142,7 +193,16 @@ async function journey(browser, dir, flow, id, report) {
     assert.equal(push.target, who)
     assert.equal(push.title, '挪车请求')
     assert.ok(push.body.includes(message), 'Missing message in Bark payload')
-    assert.equal(push.url, origin + '/owner-confirm' + query(who))
+    if (dual) {
+      const callback = new URL(push.url)
+      assert.equal(callback.origin + callback.pathname, origin + '/owner-confirm')
+      assert.equal(callback.searchParams.get('profile'), who)
+      assert.equal(callback.searchParams.get('id'), requests.get(who))
+      assert.match(callback.searchParams.get('token'), uuid)
+      assert.notEqual(callback.searchParams.get('token'), requests.get(who))
+    } else {
+      assert.equal(push.url, origin + '/owner-confirm')
+    }
     return push
   }
 
@@ -150,8 +210,9 @@ async function journey(browser, dir, flow, id, report) {
     const coords = who === 'her' ? [37.75, -122.45] : [37.77, -122.43]
     const page = await home(who, coords)
     await snapshot(page, dir, who + '-open')
-    record('继续', { who, location: denied ? 'denied' : coords })
-    await page.getByRole('button', { name: '继续' }).click()
+    const locationControl = dual ? page.getByRole('switch') : page.getByRole('button', { name: '继续' })
+    record(dual ? '共享我的位置' : '继续', { who, location: denied ? 'denied' : coords })
+    await locationControl.click()
     await page.locator('#locStatus').filter({ hasText: denied ? '未获取到位置' : '已获取位置' }).waitFor()
     let message = '车旁有人等待'
     if (!denied) {
@@ -165,38 +226,104 @@ async function journey(browser, dir, flow, id, report) {
     await snapshot(page, dir, who + '-before-send')
     const index = pushes.length
     const started = Date.now()
-    await post(page, '#notifyBtn', '/api/notify' + query(who))
+    if (flow === 'trip' && who === 'her') {
+      await page.route('**/api/notify?*', async route => {
+        const response = await route.fetch()
+        assert.equal(response.status(), 200)
+        await route.abort('connectionreset')
+      }, { times: 1 })
+      await page.locator('#notifyBtn').click()
+      await page.locator('#error').filter({ hasText: '请重试' }).waitFor()
+      assert.equal(pushes.length, index + 1)
+      assert.ok(await page.locator('#successView').isHidden())
+      record('dropped notify response', { pushes: pushes.length })
+    }
+    const sending = post(page, '#notifyBtn', '/api/notify', who)
+    await Promise.all([sending, dual && denied && (async () => {
+      await page.locator('#digits').filter({ hasText: /0:([12]\d|30)/ }).waitFor()
+      assert.ok(await page.locator('#actionCard').isHidden())
+      assert.equal(pushes.length, index)
+      await snapshot(page, dir, who + '-delayed')
+    })()])
     const push = verifyPush(index, who, message)
     assert.ok(push.body.includes(denied ? '未提供位置信息' : '已附带位置信息'))
     const delay = push.at - started
     record('push delay in ms', delay)
     assert.ok(denied ? delay >= 30000 : delay < 12000, 'Unexpected Bark delay: ' + delay)
-    await page.locator('#successView').waitFor()
+    const waiting = dual ? page.locator('#waitingText').filter({ hasText: '通知已发出' }) : page.locator('#successView')
+    await waiting.waitFor()
     await snapshot(page, dir, who + '-waiting')
     const state = await status(who)
     assert.equal(state.status, 'waiting')
-    assert.ok(state.notifiedAt >= started && state.notifiedAt === state.lastReminderAt)
-    const location = await read('/api/get-location' + query(who), denied ? 404 : 200)
+    if (dual) assert.ok(!state.phone)
+    assert.ok(state.notifiedAt >= (dual ? push.at : started) && state.notifiedAt === state.lastReminderAt)
+    const location = await read('/api/get-location' + new URL(push.url).search, denied ? 404 : 200)
     if (!denied) assert.deepEqual([location.lat, location.lng], coords)
     assert.ok(await page.locator('#retryBtn').isDisabled())
     assert.ok(await page.locator('#phoneBtn').isHidden())
     return { page, who, coords, push, state }
   }
 
+  async function resume({ page, who, state }) {
+    const count = pushes.length
+    if (who === 'him') {
+      let attempt = 0
+      await page.route('**/api/check-status?*', route => {
+        record('interrupted status read', ++attempt)
+        if (attempt === 1) return route.fulfill({ status: 410, json: { error: 'Request expired' } })
+        return route.abort('internetdisconnected')
+      }, { times: 2 })
+      await page.locator('#error').filter({ hasText: '正在重试' }).waitFor()
+      assert.ok(await page.locator('#mainView').isHidden())
+      await snapshot(page, dir, who + '-interrupted')
+      await page.locator('#error').waitFor({ state: 'hidden', timeout: 15000 })
+      assert.equal(attempt, 2)
+    }
+    const [r] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/check-status'),
+      page.reload()
+    ])
+    assert.equal((await r.json()).id, state.id)
+    await page.locator('#waitingText').filter({ hasText: '通知已发出' }).waitFor()
+    assert.ok(await page.locator('#mainView').isHidden())
+    assert.equal(pushes.length, count)
+    assert.equal((await status(who)).notifiedAt, state.notifiedAt)
+    record('resume after refresh', { pushes: count })
+    await snapshot(page, dir, who + '-resumed')
+  }
+
   async function confirm({ page, who, coords, push }) {
     const ownerCoords = who === 'her' ? [37.76, -122.46] : [37.78, -122.44]
     const owner = await tab(ownerCoords)
     record('open Bark callback', push.url)
-    const [location] = await Promise.all([
-      owner.waitForResponse(origin + '/api/get-location' + query(who)),
-      owner.goto(push.url),
-    ])
-    assert.equal(location.status(), denied ? 404 : 200)
+    const paths = []
+    if (dual) {
+      owner.on('request', request => paths.push(new URL(request.url()).pathname))
+      const response = await owner.goto(push.url)
+      assert.equal(response.status(), 200)
+      assert.equal(response.headers()['referrer-policy'], 'no-referrer')
+    } else {
+      const [location] = await Promise.all([
+        owner.waitForResponse(origin + '/api/get-location'),
+        owner.goto(push.url),
+      ])
+      assert.equal(location.status(), denied ? 404 : 200)
+    }
     await owner.getByRole('heading', { name: '收到挪车请求' }).waitFor()
-    if (denied) assert.ok(await owner.locator('#mapArea').isHidden())
-    else await checkMap(owner, true, coords)
+    if (dual) await checkCar(owner)
+    if (denied) {
+      assert.ok(await owner.locator('#mapArea').isHidden())
+      if (dual) assert.match(await owner.locator('#mapHint').textContent(), /未共享/)
+    } else await checkMap(owner, true, coords)
+    if (dual) {
+      assert.deepEqual(paths, ['/owner-confirm'])
+      record('owner navigation', paths.slice())
+      assert.equal(await owner.getByRole('switch').isChecked(), false)
+      await owner.getByRole('switch').click()
+      await owner.locator('#locStatus').filter({ hasText: denied ? '未获取到位置' : '已获取位置' }).waitFor()
+    }
     await snapshot(owner, dir, who + '-before-confirm')
-    await post(owner, '#confirmBtn', '/api/owner-confirm' + query(who))
+    await post(owner, '#confirmBtn', '/api/owner-confirm', who)
     await owner.locator('#doneMsg').waitFor()
     await page.locator('#ownerFeedback').waitFor()
     assert.ok(await page.locator('#actionCard').isHidden())
@@ -209,12 +336,24 @@ async function journey(browser, dir, flow, id, report) {
       assert.deepEqual([final.ownerLocation.lat, final.ownerLocation.lng], ownerCoords)
       await checkMap(page, false, ownerCoords)
     }
-    const waiting = page.locator('#waitingText')
-    if (await waiting.isVisible() && /等待车主确认|未确认|暂未回应/.test(await waiting.innerText())) {
-      report.warnings.push(who + ' 已确认后仍显示“' + await waiting.innerText() + '”')
+    if (dual) {
+      assert.equal(await page.getByRole('heading', { name: '车主已确认' }).count(), 1)
+      assert.equal(await page.locator('#phoneBtn').getAttribute('href'), null)
+      assert.doesNotMatch(await page.locator('body').innerText(), /等待车主确认|未确认|暂未回应|再次通知车主|电话联系/)
+      assert.ok(!final.phone)
+    } else {
+      const waiting = page.locator('#waitingText')
+      if (await waiting.isVisible() && /等待车主确认|未确认|暂未回应/.test(await waiting.innerText())) {
+        report.warnings.push(who + ' 已确认后仍显示“' + await waiting.innerText() + '”')
+      }
     }
     await snapshot(owner, dir, who + '-done')
     await snapshot(page, dir, who + '-confirmed')
+    if (dual) {
+      await owner.reload()
+      await owner.getByRole('heading', { name: '已确认挪车' }).waitFor()
+      assert.equal(await owner.locator('#confirmBtn').count(), 0)
+    }
   }
 
   async function reminders({ page, who, state }) {
@@ -232,16 +371,19 @@ async function journey(browser, dir, flow, id, report) {
     assert.ok(await retry.isDisabled())
     await milestone('retry', page.locator('#retryBtn:enabled'), 180)
     assert.ok(await phone.isHidden())
-    await post(page, '#retryBtn', '/api/notify' + query(who))
-    verifyPush(1, who, '再次通知')
+    await post(page, '#retryBtn', '/api/notify', who)
+    const reminder = verifyPush(1, who, '再次通知')
+    if (dual) assert.equal(reminder.url, pushes[0].url)
     const next = await status(who)
     assert.equal(next.notifiedAt, state.notifiedAt)
     assert.ok(next.lastReminderAt >= state.notifiedAt + 180000)
+    if (dual) assert.ok(!next.phone)
     assert.ok(await retry.isDisabled())
     await snapshot(page, dir, who + '-cooldown')
     await milestone('unlocked', page.locator('#retryBtn:enabled'), 60, next.lastReminderAt)
     assert.ok(await phone.isHidden())
     await milestone('phone', phone, 300)
+    if (dual) assert.equal((await status(who)).phone, variants[who].phone)
     assert.equal(await phone.getAttribute('href'), 'tel:' + variants[who].phone)
     assert.match(await page.locator('#waitingText').innerText(), /电话联系/)
   }
@@ -249,11 +391,13 @@ async function journey(browser, dir, flow, id, report) {
   try {
     origin = (await worker.ready).origin
     report.origin = origin
-    const initial = query(id) ? 'him' : id
+    const namespace = await worker.getKVNamespace('MOVE_CAR_STATUS')
+    await Promise.all(Object.entries(settings).map(([name, value]) => namespace.put(name, value)))
+    const initial = dual ? 'him' : id
     const ready = await home(initial, [37.77, -122.43])
     assert.deepEqual(await status(initial), blank)
     await read('/api/get-location' + query(initial), 404)
-    if (query(id)) {
+    if (dual) {
       assert.deepEqual(await status('her'), blank)
       await read('/api/get-location?profile=her', 404)
     }
@@ -277,6 +421,7 @@ async function journey(browser, dir, flow, id, report) {
     } else if (flow !== 'doctor') {
       if (id === 'her') await switchTo('her')
       const request = await send(id)
+      if (dual && flow === 'trip') await resume(request)
       if (flow === 'reminders') await reminders(request)
       await confirm(request)
     }
@@ -297,9 +442,10 @@ async function journey(browser, dir, flow, id, report) {
 async function main() {
   const [flow, id = 'him'] = process.argv.slice(2)
   const multi = flows.includes(flow)
+  const suite = Object.hasOwn(groups, flow)
   if (flow === '--help') return console.log(usage)
-  if (process.argv.length > (multi ? 4 : 3) || (!multi && !['all', 'doctor', 'switch'].includes(flow)) ||
-      (!Object.hasOwn(variants, id) && id !== 'all')) throw Error(usage)
+  if (process.argv.length > (multi ? 4 : 3) || (!multi && !suite && !['doctor', 'switch'].includes(flow)) ||
+      (!Object.hasOwn(variants, id) && !Object.hasOwn(groups, id))) throw Error(usage)
   const { chromium } = require(resolve('playwright'))
   const root = path.join(repo, 'tmp', 'verify-movecar')
   fs.mkdirSync(root, { recursive: true })
@@ -308,9 +454,9 @@ async function main() {
   const executablePath = process.env.CHROMIUM_PATH || (fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
   const browser = await chromium.launch({ executablePath })
   try {
-    for (const task of flow === 'all' ? [...flows, 'switch'] : [flow]) {
+    for (const task of suite ? [...flows, 'switch'] : [flow]) {
       const targets = task === 'doctor' ? ['him', 'blue', 'pink'] : task === 'switch' ? ['him']
-        : id === 'all' || flow === 'all' ? Object.keys(variants) : [id]
+        : groups[suite ? flow : id] ?? [id]
       await Promise.all(targets.map(async who => {
         const dir = path.join(run, task + '-' + who)
         fs.mkdirSync(dir)
@@ -327,7 +473,7 @@ async function main() {
           console.error('FAIL ' + task + '/' + who, e)
           process.exitCode = 1
         } finally {
-          fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(report, null, 2) + '\n')
+          fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(report, null, 2).replace(/token=[0-9a-f-]+/gi, 'token=[redacted]') + '\n')
         }
       }))
     }

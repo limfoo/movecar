@@ -4,20 +4,22 @@
 
 ## 入口与前提
 
-| 参数 | 实际脚本 | 扫码入口 | 通知里的确认路径 |
+| 参数 | 实际脚本 | 扫码入口 | 配置来源 |
 |---|---|---|---|
-| `him` | `movecar-dual.js` | 切换前的 `/` | `/owner-confirm?profile=him` |
-| `her` | `movecar-dual.js` | 切换后的 `/` | `/owner-confirm?profile=her` |
-| `blue` | `movecar.js` | `/` | `/owner-confirm` |
-| `pink` | `movecar-pink.js` | `/` | `/owner-confirm` |
+| `him` | `movecar-dual.js` | 切换前的 `/` | Worker |
+| `her` | `movecar-dual.js` | 切换后的 `/` | KV |
+| `blue` | `movecar.js` | `/` | Worker |
+| `pink` | `movecar-pink.js` | `/` | Worker |
 
-每次从空 KV 开始。请求者与车主使用不同的移动端浏览器上下文。切换用例保留两个请求者标签页。真实时间由 Worker 与浏览器共同决定。
+以下说明针对双人版。`blue`、`pink` 保留原单人流程，首页点“继续”，回调仍使用不带参数的 `/owner-confirm`。
+
+每次启动临时 KV，仅填充本次所需的设置。确认页为 `/owner-confirm`，必须使用模拟通知中的完整链接。链接带有请求 `id` 和独立的车主 `token`，双人版还带 `profile`。请求者与车主使用不同的移动端浏览器上下文。切换用例保留两个请求者标签页。真实时间由 Worker 与浏览器共同决定。
 
 ## 功能
 
 | 用户操作 | 核对重点 |
 |---|---|
-| [留言并等待车主确认](trip.md) | 允许定位、快捷短语、自定义留言、双方地图、回执 |
+| [留言并等待车主确认](trip.md) | 允许定位、快捷短语、自定义留言、双方地图、回执、异常恢复 |
 | [不分享位置](delay.md) | 默认留言、延迟、无地图回执 |
 | [等待与再次提醒](reminders.md) | 等待提示、重试、冷却、电话入口 |
 | [切换接收通知的车主](switch.md) | 权限、两次切换、旧通知归属、确认隔离 |
