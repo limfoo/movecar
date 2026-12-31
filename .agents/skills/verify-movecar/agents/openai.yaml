@@ -1,0 +1,4 @@
+interface:
+  display_name: "MoveCar 挪车验证"
+  short_description: "用移动端浏览器验证挪车、回执、提醒和车主切换，并保留操作证据"
+  default_prompt: "使用 $verify-movecar 验证当前改动涉及的 MoveCar 用户流程，报告结果和证据路径。"
