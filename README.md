@@ -1,229 +1,85 @@
-# MoveCar - 挪车通知系统
+# MoveCar 挪车通知
 
-基于 Cloudflare Workers 的智能挪车通知系统，扫码即可通知车主，保护双方隐私。
+扫码者在网页里留言，车主通过 Bark 收到请求并点开确认。双方都能选择是否共享本次位置。页面不要求扫码者提供手机号。
 
-## 当前版本
+## 部署双人版
 
-仓库当前包含 3 个脚本版本：
+用 [movecar-dual.js](movecar-dual.js) 部署一个 Cloudflare Worker，两位车主共用一个二维码。扫码页和车主确认页都显示银灰色理想 i6，蓝、粉两种主题用来区分当前车主。
 
-- `movecar.js`
-  蓝黑风格的单人版
-- `movecar-pink.js`
-  粉色风格的单人版
-- `movecar-dual.js`
-  双人切换版，支持 `him` / `her` 两套主题、Bark 和电话配置
+| 车主 | Bark 地址 | 可选电话 |
+|---|---|---|
+| `him` 蓝色 | `BARK_URL_HIM` | `PHONE_NUMBER_HIM` |
+| `her` 粉色 | `BARK_URL_HER` | `PHONE_NUMBER_HER` |
 
-如果你想做情侣双人切换，推荐直接使用 `movecar-dual.js`。
+已有部署只需核对绑定和键名，再替换 `movecar-dual.js`。无需把变量写进源码或本地文件。仓库中原有的 `movecar.js` 和 `movecar-pink.js` 是独立单人版，仍使用旧流程。下文针对双人版。
 
-## 双人版说明
+1. 在 Cloudflare 的 **Workers & Pages** 创建或打开 Worker。确认使用支持 KV 批量读取的兼容日期，本地验证使用 `2026-03-17`。
+2. 在 **Settings → Bindings** 连接 KV 命名空间。绑定的变量名必须为 `MOVE_CAR_STATUS`。已有命名空间可以继续用，保留其中的设置与 `active_profile`。
+3. 按上表配置字符串。每一项都先读取 Worker 的同名变量或 Secret，未设置时再读取所绑定 KV 的同名文本值。空字符串会停用该项。建议把 Bark 地址和管理密钥放在 Worker Secrets，手机号码用文本保存，保留前导 `+`。
+4. Bark 地址填写含设备密钥的推送基础地址，例如 `https://api.day.app/YOUR_DEVICE_KEY`。不要追加消息正文。设备的提醒方式由 Bark 和系统通知权限决定。
+5. 在 **Edit code** 粘贴完整脚本并部署。将 Worker 或自定义域名的 HTTPS 根地址 `/` 制成二维码。请勿将含设备密钥、管理密钥或车主确认令牌的地址印在车上。
 
-`movecar-dual.js` 支持：
+升级后，旧版已发出的无编号确认链接无法关联到新请求。建议等正在处理的请求完成后再切换。已有二维码指向同一个根地址时可继续使用。
 
-- 一个固定扫码入口 `/`
-- 两套独立主题
-- 两套独立 Bark 推送地址
-- 两套独立电话号码
-- 通过管理接口切换当前激活 profile
+### 双人切换
 
-切换接口示例：
+双人版还需要 `ADMIN_SWITCH_KEY`，读取规则与上表相同。KV 文本键 `active_profile` 存放 `him` 或 `her`，缺省为 `him`。按完整键名分别查找，例如先查 Worker 的 `BARK_URL_HIM`，再查 KV 的 `BARK_URL_HIM`。两处都缺少专用键时，只有 `him` 会回退到通用的 `BARK_URL` 或 `PHONE_NUMBER`。缺少 `her` 的 Bark 地址时，发送会失败。
 
-- `/admin/switch?profile=him&key=YOUR_ADMIN_SWITCH_KEY`
-- `/admin/switch?profile=her&key=YOUR_ADMIN_SWITCH_KEY`
-
-双人版建议配置以下变量：
-
-- `BARK_URL_HIM`
-- `BARK_URL_HER`
-- `PHONE_NUMBER_HIM`
-- `PHONE_NUMBER_HER`
-- `ADMIN_SWITCH_KEY`
-
-兼容说明：
-
-- `him` 会优先读取 `BARK_URL_HIM` / `PHONE_NUMBER_HIM`
-- 若未配置，会回退到旧变量 `BARK_URL` / `PHONE_NUMBER`
-
-## 界面预览
-
-| 请求者页面 | 车主页面 |
-|:---:|:---:|
-| [🔗 在线预览](https://htmlpreview.github.io/?https://github.com/lesnolie/movecar/blob/main/preview-requester.html) | [🔗 在线预览](https://htmlpreview.github.io/?https://github.com/lesnolie/movecar/blob/main/preview-owner.html) |
-
-## 为什么需要它？
-
-- 🚗 **被堵车却找不到车主** - 干着急没办法
-- 📱 **传统挪车码暴露电话** - 隐私泄露、骚扰电话不断
-- 😈 **恶意扫码骚扰** - 有人故意反复扫码打扰
-- 🤔 **路人好奇扫码** - 并不需要挪车却触发通知
-
-## 这个系统如何解决？
-
-- ✅ **不暴露电话号码** - 通过推送通知联系，保护隐私
-- ✅ **双向位置共享** - 车主可确认请求者确实在车旁
-- ✅ **无位置延迟 30 秒** - 降低恶意骚扰的动力
-- ✅ **提醒节奏控制** - 1 分钟显示暂未回应，3 分钟后才允许再次提醒
-- ✅ **再次提醒冷却** - 再次提醒之间有 60 秒冷却，避免连续狂点
-- ✅ **电话按钮延后显示** - 5 分钟未确认才展示电话联系入口
-- ✅ **免费部署** - Cloudflare Workers 免费额度完全够用
-- ✅ **无需服务器** - Serverless 架构，零运维成本
-
-## 为什么使用 Bark 推送？
-
-- 🔔 支持「紧急 / 重要 / 警告」通知级别
-- 🎵 可自定义通知音效
-- 🌙 **即使开启勿扰模式也能收到提醒**
-- 📱 安卓用户：原理相通，将 Bark 替换为安卓推送服务即可（如 Pushplus、Server酱）
-
-## 使用流程
-
-### 请求者（需要挪车的人）
-
-1. 扫描车上的二维码，进入通知页面
-2. 填写留言（可选），如「挡住出口了」
-3. 允许获取位置（不允许则延迟 30 秒发送）
-4. 点击「通知车主」
-5. 1 分钟未确认会显示「暂未回应」
-6. 3 分钟未确认后可再次提醒车主
-7. 5 分钟未确认后会高亮提示电话联系，并展示电话按钮
-8. 等待车主确认，可查看车主位置
-
-### 车主
-
-1. 收到 Bark 推送通知
-2. 点击通知进入确认页面
-3. 查看请求者位置（判断是否真的在车旁）
-4. 点击确认，分享自己位置给对方
-
-## 流程图
+在 iPhone 快捷指令中设置两个菜单项，分别用“获取 URL 内容”向对应路径发送 GET 请求。请用 URL 编码后的密钥替换占位符。管理地址含密钥，避免分享或记录完整 URL。
 
 ```text
-请求者                              车主
-  │                                  │
-  ├─ 扫码进入页面                     │
-  ├─ 填写留言、获取位置                │
-  ├─ 点击发送                         │
-  │   ├─ 有位置 → 立即推送 ──────────→ 收到通知
-  │   └─ 无位置 → 30秒后推送 ────────→ 收到通知
-  │                                  │
-  ├─ 1分钟未确认 → 暂未回应            ├─ 查看请求者位置
-  ├─ 3分钟未确认 → 可再次提醒          │
-  ├─ 再次提醒后 → 60秒冷却             │
-  ├─ 5分钟未确认 → 建议电话联系        │
-  │                                  ├─ 点击确认，分享位置
-  │                                  │
-  ├─ 收到确认，查看车主位置 ←──────────┤
-  │                                  │
-  ▼                                  ▼
+/admin/switch?profile=him&key=YOUR_ADMIN_SWITCH_KEY
+/admin/switch?profile=her&key=YOUR_ADMIN_SWITCH_KEY
 ```
 
-## 跟进提醒机制
+切换成功会返回 `success` 和 `activeProfile`。每次请求首页都从 KV 选择主题和接收人。浏览器可以保存公共页面，复用前要向 Worker 核对版本和车主。车主页和状态接口禁止缓存。已打开的页面、已发出的通知和回执绑定到原车主。不同边缘节点同步设置可能存在延迟。
 
-请求者页面现在内置一套更克制的跟进策略：
+## 从扫码到回执
 
-- 首次通知发出后，页面先进入等待状态
-- 1 分钟未确认：显示「暂未回应」
-- 3 分钟未确认：解锁「再次通知车主」
-- 每次再次提醒后：进入 60 秒冷却倒计时
-- 5 分钟未确认：高亮提示「建议直接电话联系」，并显示电话按钮
+**扫码者** 可选快捷留言或输入最多 140 个字符。位置开关默认关闭。开启后才会申请定位权限，提交时只分享一次。未共享位置时，点击通知后请保持页面打开，等 30 秒再发送。Bark 返回成功才显示“通知已发出”。这代表推送服务已受理，车主确认后页面才显示回执。
 
-这样可以减少误触、降低骚扰感，也更符合真实挪车场景下的沟通节奏。
+| 从首次推送成功起算 | 仍在等待时的操作 |
+|---|---|
+| 1 分钟 | 提示车主暂未回应 |
+| 3 分钟 | 可再次通知。每次成功提醒后冷却 60 秒 |
+| 5 分钟 | 配置了号码时，状态接口才会返回号码并显示拨号入口 |
+| 10 分钟 | 请求失效，仍需挪车可重新发送 |
 
-## 部署教程
+**车主** 从 Bark 通知打开确认页。对方共享了位置时可选高德或 Apple 地图。自己也可以不共享位置，直接点“我已知晓，正在前往”。确认后，请求者的倒计时和跟进操作结束。再打开原通知会看到已确认。
 
-### 第一步：注册 Cloudflare 账号
+每次通知独立保存请求和回执。等待期间，当前标签页只在会话存储中保留请求编号与预计到期时间，刷新同一车主页面可继续查询。页面在后台时暂停轮询。不要转发确认链接，它含有车主操作令牌。需要严格隐藏车主电话时可不设置号码。
 
-1. 打开 https://dash.cloudflare.com/sign-up
-2. 输入邮箱和密码，完成注册
+Worker 按请求编号限制重复发送和提醒频率。限制针对同一条请求，无法阻止使用新编号的大量请求。需要时可在 Cloudflare 对 `POST /api/notify` 设置访问频率限制。[Workers KV 具有最终一致性](https://developers.cloudflare.com/kv/concepts/how-kv-works/)，跨节点并发或推送成功后存储失败仍有重复推送的可能。当前读取缓存设为 30 秒，跨节点可见时间没有硬性保证。
 
-### 第二步：创建 Worker
+## 查看演示
 
-1. 登录后点击左侧菜单「Workers & Pages」
-2. 点击「Create」→「Create Worker」
-3. 名称填 `movecar`（或你喜欢的名字）
-4. 点击「Deploy」
-5. 点击「Edit code」，删除默认代码
-6. 复制目标脚本内容粘贴进去
-7. 点击右上角「Deploy」保存
+下载并打开[扫码者页面](preview-requester.html)和[车主页面](preview-owner.html)。两个演示各自模拟定位、推送和确认，无需真实密钥，也不会向车主发送消息。扫码者演示中打开位置开关可跳过 30 秒等待。演示的回执和车主页面互相独立。
 
-### 第三步：创建 KV 存储
+## 开发与验证
 
-1. 左侧菜单点击「KV」
-2. 点击「Create a namespace」
-3. 名称填 `MOVE_CAR_STATUS`，点击「Add」
-4. 回到你的 Worker →「Settings」→「Bindings」
-5. 点击「Add」→「KV Namespace」
-6. Variable name 填 `MOVE_CAR_STATUS`
-7. 选择刚创建的 namespace，点击「Deploy」
+编辑 [src](src) 下的 Worker、页面、样式和交互脚本。构建器只生成根目录的 `movecar-dual.js` 和两份演示，页面内联 CSS、脚本和 SVG，无外部字体或运行时框架。直接使用部署文件不需要 Node.js。
 
-### 第四步：配置环境变量
+在开发机使用 Node.js 24 和 Chromium。
 
-单人版至少需要：
-
-- `BARK_URL`
-- `PHONE_NUMBER`
-
-双人版建议配置：
-
-- `BARK_URL_HIM`
-- `BARK_URL_HER`
-- `PHONE_NUMBER_HIM`
-- `PHONE_NUMBER_HER`
-- `ADMIN_SWITCH_KEY`
-
-### 第五步：绑定域名（可选）
-
-1. Worker →「Settings」→「Domains & Routes」
-2. 点击「Add」→「Custom Domain」
-3. 输入你的域名，按提示完成 DNS 配置
-
-## iPhone 快捷指令切换思路
-
-双人版推荐用一个快捷指令，菜单中提供两个选项：
-
-- `挪车找 Jeremy`
-- `挪车找 Esther`
-
-每个菜单项分别请求对应切换地址，然后显示通知即可。
-
-## 制作挪车码
-
-### 生成二维码
-
-1. 复制你的 Worker 地址
-2. 使用任意二维码生成工具
-3. 将链接转换为二维码并下载
-
-### 美化挪车牌
-
-可以将二维码与装饰图案、提示文字组合排版后打印、过塑，贴在车上。
-
-## 安全设置（推荐）
-
-为防止境外恶意攻击，建议只允许中国地区访问。
-
-### 方法一：使用 WAF 规则（推荐）
-
-1. 进入 Cloudflare Dashboard → 你的域名
-2. 左侧菜单点击「Security」→「WAF」
-3. 点击「Create rule」
-4. 设置：`Country does not equal China` → `Block`
-5. 点击「Deploy」
-
-### 方法二：在 Worker 代码中过滤
-
-在 `handleRequest` 函数开头添加：
-
-```javascript
-async function handleRequest(request) {
-  const country = request.cf?.country;
-  if (country && country !== 'CN') {
-    return new Response('Access Denied', { status: 403 });
-  }
-
-  // 下面保持原有逻辑
-}
+```bash
+npm ci
+npm run build
+npm test
+npm run verify
 ```
+
+已有浏览器时可设置 `CHROMIUM_PATH`。没有 Chromium 时，先执行 `npx playwright install chromium`。`npm test` 检查生成物并运行服务端测试。`npm run verify` 在本地 Miniflare 和移动视口 Chromium 中运行两位车主的 7 条流程，包含真实的 30 秒和 5 分钟等待。所有号码、坐标、密钥、KV 与 Bark 都使用隔离测试数据。详见[验证技能](.agents/skills/verify-movecar/SKILL.md)。
+
+可用以下命令把当前双人版和优化前的版本交错比较。每次使用新浏览器上下文，禁用缓存。原始结果写到指定目录的 `measurements.json`。
+
+```bash
+mkdir -p tmp/baseline
+git show c4807fd:movecar-dual.js > tmp/baseline/movecar-dual.js
+MODES=mobile ROUTES=home,owner ROUNDS=11 npm run benchmark -- tmp/bench tmp/baseline/movecar-dual.js movecar-dual.js
+```
+
+基准支持 `MODES=mobile,slow,local` 和 `TRACE=1`。汇总给出中位数、样本数与错误计数，每一条原始结果都含请求清单。计时基于本机 Worker 和统一 gzip 代理，不能代替真实地区的 Cloudflare 网络或 Bark 收件测试。性能轨迹可能包含本地模拟链接，分享前请检查。
 
 ## License
 
-MIT
+[MIT](LICENSE)
