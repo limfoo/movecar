@@ -1,0 +1,39 @@
+.chips { display: grid; grid-template-columns: repeat(4,1fr); gap: 6px; margin: 14px 0 12px }
+.chips button { color: var(--accent); background: var(--tint); border-radius: 12px; font-weight: 600; font-size: clamp(13px,3.6vw,15px); min-height: 44px }
+.chips [aria-pressed=true] { background: var(--accent); color: #fff }
+textarea {
+  width: 100%;
+  display: block;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--field);
+  height: clamp(74px,13vh,115px);
+  padding: 13px;
+}
+textarea::placeholder { color: var(--muted) }
+#clock { position: relative; display: grid; place-content: center; width: 172px; aspect-ratio: 1; margin: 16px auto; color: var(--accent) }
+#clock svg { position: absolute; inset: 0; width: 100%; height: 100% }
+#digits { font: 700 38px/1.2 Arial,sans-serif; font-variant-numeric: tabular-nums; overflow: hidden }
+#digits span { display: inline-block; animation: digit .22s var(--out) }
+@keyframes digit { from { opacity: .4; transform: translateY(-.25em) } }
+#meter { transition: stroke-dashoffset .5s var(--out) }
+#clockLabel { font-size: 12px; margin-top: 3px }
+#note { white-space: pre-wrap; overflow-wrap: anywhere; margin: 20px 0 0; padding: 14px; text-align: left; border-radius: 15px; background: var(--field) }
+#actionCard { margin-top: var(--gap) }
+#phoneBtn { margin-top: 12px; background: var(--ink); box-shadow: none }
+@media (max-height: 720px) {
+  .chips { margin: 10px 0 }
+  textarea { height: 76px }
+  #clock { width: 144px }
+}
+@media (max-height: 610px) {
+  textarea { height: 66px; padding: 8px }
+  #clock { width: 130px; margin: 8px auto }
+}
+@media (pointer: coarse) {
+  textarea { resize: none }
+}
+@media (min-width: 560px) and (max-width: 920px) {
+  .chips button { font-size: 13px }
+}

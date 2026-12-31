@@ -1,0 +1,21 @@
+<svg id="car" viewBox="0 0 400 175" role="img" aria-label="银灰色理想 i6">
+  <defs>
+    <radialGradient id="shade">
+      <stop stop-color="#10131c"/>
+      <stop offset=".46" stop-color="#10131c" stop-opacity=".84"/>
+      <stop offset="1" stop-color="#15223c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g fill="url(#shade)" transform="rotate(1.6 204 148)">
+    <ellipse cx="198" cy="147" rx="195" ry="20" opacity=".22"/>
+    <ellipse cx="196" cy="140" rx="192" ry="16"/>
+    <ellipse cx="63" cy="154" rx="36" ry="4" opacity=".36"/>
+    <ellipse cx="250" cy="155" rx="44" ry="5" opacity=".36"/>
+    <ellipse cx="330" cy="147" rx="38" ry="5" opacity=".36"/>
+  </g>
+  <image href="@silver" x="11" y="9" width="378" height="151.2"/>
+  <g id="beam" opacity="0" fill="none" stroke-linecap="round">
+    <path stroke="#b1f6ff" stroke-width="5" opacity=".5" d="M242 60q47 2 86 1.6"/>
+    <path stroke="white" stroke-width="1.5" d="M242 60q47 2 86 1.6"/>
+  </g>
+</svg>

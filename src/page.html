@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN" data-profile="@profile">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="@theme">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="data:,">
+  <title>@title · MoveCar</title>
+  <style>@palette@styles</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <b><svg aria-hidden="true" viewBox="0 0 29 17" width="29"><path fill="var(--accent)" d="M0 17 8 0h7L7 17zm10 0 8-17h7l-8 17zm10 0 6-13 3 13Z"/></svg>MoveCar</b>
+      <span>
+        <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6"/></svg>
+        @privacy
+      </span>
+    </div>
+    <h1 id="title" aria-live="polite" tabindex="-1">@title</h1>
+    @car
+  </header>
+  <article>
+    @view
+    <p id="error" role="alert"></p>
+    <noscript>请开启 JavaScript 后重新打开本页。</noscript>
+  </article>
+</main>
+<script>@script</script>
+</body>
+</html>
